@@ -1,6 +1,7 @@
 import SwiftUI
 import AppKit
 import ServiceManagement
+import UniformTypeIdentifiers
 
 struct ButtonAction: Codable, Equatable {
     var keyCode: Int? = nil
@@ -52,6 +53,58 @@ struct WebConfiguration: Codable {
 }
 struct WebStatus: Codable {var enabled: Bool;var listening: Bool;var connections: Int;var error: String}
 struct Configuration: Codable {var version = 1; var profiles = ["*": Profile()];var web: WebConfiguration? = nil}
+// One application's profile and its device profiles, as written by Export.
+struct ProfileExport: Codable, Equatable {
+    var version = 1
+    var profile: Profile
+    var devices: [String: Profile] = [:]
+    init(profile: Profile, devices: [String: Profile]) {self.profile = profile;self.devices = devices}
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        version = try c.decode(Int.self, forKey: .version)
+        guard version == 1 else {throw DecodingError.dataCorruptedError(forKey: .version, in: c, debugDescription: "Unsupported profile export version")}
+        profile = try c.decode(Profile.self, forKey: .profile)
+        devices = try c.decodeIfPresent([String: Profile].self, forKey: .devices) ?? [:]
+    }
+}
+// Profiles are keyed "<bundle identifier>" or "<bundle identifier>@<vendor>:<product>";
+// "*" is all applications. These helpers treat an application and its device profiles as a family.
+extension Configuration {
+    static func application(_ key: String) -> String {String(key.split(separator: "@", maxSplits: 1).first ?? "")}
+    func applicationProfiles(_ app: String) -> [String] {
+        profiles.keys.filter {Configuration.application($0) == app}.sorted {($0.contains("@") ? 1 : 0, $0) < ($1.contains("@") ? 1 : 0, $1)}
+    }
+    // All applications first, then each application followed by its device profiles.
+    func orderedProfileKeys() -> [String] {
+        let apps = Set(profiles.keys.map(Configuration.application)).sorted {($0 == "*" ? 0 : 1, $0) < ($1 == "*" ? 0 : 1, $1)}
+        return apps.flatMap(applicationProfiles)
+    }
+    // Replaces the target application's profiles with copies of the source's.
+    mutating func copyApplication(_ source: String, to target: String) {
+        guard source != target else {return}
+        for key in applicationProfiles(target) {profiles.removeValue(forKey: key)}
+        for key in applicationProfiles(source) {
+            let suffix = key.dropFirst(source.count)
+            profiles[target + suffix] = profiles[key]
+        }
+    }
+    // The device profile that applies instead of an application profile while that device is connected.
+    func shadowingProfile(of key: String, device: String?) -> String? {
+        guard let device, !key.contains("@") else {return nil}
+        let candidate = key + "@" + device
+        return profiles[candidate] == nil ? nil : candidate
+    }
+    func exportApplication(_ app: String) -> ProfileExport {
+        var devices: [String: Profile] = [:]
+        for key in applicationProfiles(app) where key.contains("@") {devices[String(key.dropFirst(app.count + 1))] = profiles[key]}
+        return ProfileExport(profile: profiles[app] ?? profiles["*"] ?? Profile(), devices: devices)
+    }
+    mutating func importApplication(_ export: ProfileExport, as app: String) {
+        for key in applicationProfiles(app) {profiles.removeValue(forKey: key)}
+        profiles[app] = export.profile
+        for (device, profile) in export.devices {profiles[app + "@" + device] = profile}
+    }
+}
 struct Device: Codable, Identifiable {
     var id: Int; var vendor: Int; var product: Int; var name: String
     var axes: [Int]; var buttons: UInt32
@@ -353,17 +406,47 @@ struct AppCommand: Codable, Identifiable {var id: String; var label: String}
             NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility")!)
         }
     }
-    func addApplication() {
-        let panel = NSOpenPanel();panel.directoryURL = URL(fileURLWithPath: "/Applications");panel.canChooseDirectories = false;panel.allowedContentTypes = [.application]
-        if panel.runModal() == .OK, let url = panel.url, let bundle = Bundle(url: url), let id = bundle.bundleIdentifier {
-            let runningID = NSWorkspace.shared.runningApplications.first(where: {$0.bundleURL == url})?.bundleIdentifier ?? id
-            addProfile(runningID)
-        }
-    }
+    func addApplication() {if let id = chooseApplication() {addProfile(id)}}
     func removeSelectedProfile() {
         guard configurationReady else {return}
         config.profiles.removeValue(forKey: selected);selected = "*";editRevision += 1
         Task {await save()}
+    }
+    // Profile tools. Each replaces whole application families and saves immediately.
+    var selectedApplication: String {Configuration.application(selected)}
+    var connectedDeviceKey: String? {device.map {String(format: "%04x:%04x", $0.vendor, $0.product)}}
+    func copySelectedApplication(to target: String) {
+        guard configurationReady, target != selectedApplication else {return}
+        if !config.applicationProfiles(target).isEmpty && !confirm("Replace the profiles for \(profileName(target))?", "Its settings, including device profiles, are replaced by a copy of \(profileName(selectedApplication)).") {return}
+        config.copyApplication(selectedApplication, to: target);selected = target;editRevision += 1
+        Task {await save()}
+    }
+    func copySelectedApplicationToChosen() {if let id = chooseApplication() {copySelectedApplication(to: id)}}
+    func exportSelectedApplication() {
+        let panel = NSSavePanel();panel.allowedContentTypes = [.json];panel.nameFieldStringValue = "\(profileName(selectedApplication)) profile.json"
+        guard panel.runModal() == .OK, let url = panel.url else {return}
+        let encoder = JSONEncoder();encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+        do {try encoder.encode(config.exportApplication(selectedApplication)).write(to: url, options: .atomic)} catch {message = error.localizedDescription}
+    }
+    func importIntoSelectedApplication() {
+        guard configurationReady else {return}
+        let panel = NSOpenPanel();panel.allowedContentTypes = [.json];panel.canChooseDirectories = false
+        guard panel.runModal() == .OK, let url = panel.url else {return}
+        guard let data = try? Data(contentsOf: url), let export = try? JSONDecoder().decode(ProfileExport.self, from: data) else {message = "This file is not an Axial profile export.";return}
+        let app = selectedApplication
+        if !confirm("Replace the profiles for \(profileName(app))?", "Its settings, including device profiles, are replaced by the imported profile.") {return}
+        config.importApplication(export, as: app);selected = app;editRevision += 1
+        Task {await save()}
+    }
+    private func chooseApplication() -> String? {
+        let panel = NSOpenPanel();panel.directoryURL = URL(fileURLWithPath: "/Applications");panel.canChooseDirectories = false;panel.allowedContentTypes = [.application]
+        guard panel.runModal() == .OK, let url = panel.url, let id = Bundle(url: url)?.bundleIdentifier else {return nil}
+        return NSWorkspace.shared.runningApplications.first(where: {$0.bundleURL == url})?.bundleIdentifier ?? id
+    }
+    private func confirm(_ title: String, _ detail: String) -> Bool {
+        let alert = NSAlert();alert.messageText = title;alert.informativeText = detail
+        alert.addButton(withTitle: "Replace");alert.addButton(withTitle: "Cancel")
+        return alert.runModal() == .alertFirstButtonReturn
     }
     func addProfile(_ id: String) {guard configurationReady else {return};config.profiles[id] = config.profiles[id] ?? config.profiles["*"] ?? Profile(); selected = id; edit {_ in}}
     func profileName(_ key: String) -> String {
@@ -422,8 +505,27 @@ struct SettingsView: View {
                 Divider()
                 Text("APPLICATION PROFILE").font(.caption).foregroundStyle(.secondary)
                 NativePopup(label: "Profile", selection: model.selected,
-                    choices: model.config.profiles.keys.sorted().map {PopupChoice($0, model.profileName($0))}, height: 30) {model.selected = $0}
+                    choices: model.config.orderedProfileKeys().map {key in
+                        // Device profiles sit under their application; mark the one the connected device uses.
+                        let active = model.connectedDeviceKey.map {key.hasSuffix("@" + $0)} ?? false
+                        return PopupChoice(key, (key.contains("@") ? "    " : "") + model.profileName(key) + (active ? " (active)" : ""))
+                    }, height: 30) {model.selected = $0}
                     .frame(maxWidth: .infinity).sidebarSurface()
+                if let shadow = model.config.shadowingProfile(of: model.selected, device: model.connectedDeviceKey) {
+                    Text("Not used while a \(model.device?.displayName ?? "controller") is connected; its device profile applies instead.").font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                    SidebarButton(title: "Edit active profile") {model.selected = shadow}.frame(maxWidth: .infinity).sidebarSurface()
+                }
+                NativePopup(label: "Profile actions", choices: [PopupChoice("choose", "Copy to application…")]
+                    + model.config.orderedProfileKeys().map(Configuration.application).reduce(into: [String]()) {if !$0.contains($1) {$0.append($1)}}
+                        .filter {$0 != model.selectedApplication}.map {PopupChoice("copy:" + $0, "Copy to " + model.profileName($0))}
+                    + [PopupChoice("export", "Export…"), PopupChoice("import", "Import…")], actionMenu: true, height: 30) {action in
+                    switch action {
+                    case "choose": model.copySelectedApplicationToChosen()
+                    case "export": model.exportSelectedApplication()
+                    case "import": model.importIntoSelectedApplication()
+                    default: model.copySelectedApplication(to: String(action.dropFirst(5)))
+                    }
+                }.frame(maxWidth: .infinity).sidebarSurface().disabled(!model.configurationReady)
                 NativePopup(label: "Add application profile", choices: [
                     PopupChoice("com.autodesk.fusion360", "Autodesk Fusion"),
                     PopupChoice("com.prusa3d.slic3r.", "PrusaSlicer"),
