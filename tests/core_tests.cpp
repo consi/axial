@@ -40,6 +40,45 @@ int main(int argc,char** argv){
     settings.dominant=true;f=sn::filter(e,settings);CHECK(f.axes[3]==100&&f.axes[2]==0);
     settings.rotation=false;f=sn::filter(e,settings);CHECK(f.axes[1]==-60&&f.axes[3]==0);
     settings.dominant=false;settings.gain.fill(20);e.axes.fill(-32768);f=sn::filter(e,settings);CHECK(f.axes[1]==-32768);
+    // Axis remapping: swap Roll (4) and Spin (5)
+    sn::Settings remap;e.axes={10,-30,40,100,20,-5};
+    remap.axisMap[4]=5;remap.axisMap[5]=4;
+    f=sn::filter(e,remap);CHECK(f.axes[4]==-5&&f.axes[5]==20);
+    // Adjustments apply to the physical axis, then the value routes on.
+    remap.gain[5]=2;f=sn::filter(e,remap);CHECK(f.axes[4]==-10);
+    remap.gain[5]=1;remap.deadzone[4]=15;f=sn::filter(e,remap);CHECK(f.axes[5]==5);
+    remap.deadzone[4]=0;remap.invert[4]=true;f=sn::filter(e,remap);CHECK(f.axes[5]==-20);
+    // axisMap[i] is the destination of physical axis i: a 3-cycle (which,
+    // unlike a swap, is not its own inverse) sends 0->1, 1->2, 2->0.
+    sn::Settings cycle;cycle.axisMap={1,2,0,3,4,5};e.axes={100,200,300,0,0,0};
+    f=sn::filter(e,cycle);CHECK(f.axes[0]==300&&f.axes[1]==100&&f.axes[2]==200);
+    // The dominant gate picks among routed outputs.
+    cycle.dominant=true;f=sn::filter(e,cycle);CHECK(f.axes[0]==300&&f.axes[1]==0&&f.axes[2]==0);
+    // 2D destinations land in Outputs2D at destination - first2D; the 3D
+    // axis they vacate and any unassigned axis stay zero.
+    namespace D=sn::Destination;
+    auto slot=[](int d){return size_t(d-D::first2D);};
+    CHECK(sn::outputs2D==8&&slot(D::keyZoom)==7);
+    sn::Settings twoD;sn::Outputs2D out2d;out2d.fill(99);
+    twoD.axisMap={D::scrollX,D::scrollY,D::zoom,D::arrowsX,D::arrowsY,D::keyZoom};
+    e.axes={10,-30,40,100,20,-5};
+    f=sn::filter(e,twoD,&out2d);
+    CHECK(out2d[slot(D::scrollX)]==10&&out2d[slot(D::scrollY)]==-30&&out2d[slot(D::zoom)]==40);
+    CHECK(out2d[slot(D::arrowsX)]==100&&out2d[slot(D::arrowsY)]==20&&out2d[slot(D::keyZoom)]==-5);
+    CHECK(out2d[slot(D::panX)]==0&&out2d[slot(D::panY)]==0);
+    for(int i=0;i<6;++i)CHECK(f.axes[i]==0);
+    // Gain and invert apply before routing; fractional values survive.
+    twoD.gain[1]=2;twoD.invert[0]=true;twoD.gain[2]=.25f;f=sn::filter(e,twoD,&out2d);
+    CHECK(out2d[slot(D::scrollX)]==-10&&out2d[slot(D::scrollY)]==-60&&out2d[slot(D::zoom)]==10);
+    twoD.gain[2]=.01f;f=sn::filter(e,twoD,&out2d);CHECK(out2d[slot(D::zoom)]>.39f&&out2d[slot(D::zoom)]<.41f);
+    // Any number of axes may be unassigned.
+    twoD.axisMap={D::none,D::none,D::panX,D::panY,D::none,4};twoD.gain.fill(1);twoD.invert={};
+    f=sn::filter(e,twoD,&out2d);
+    CHECK(out2d[slot(D::scrollX)]==0&&out2d[slot(D::panX)]==40&&out2d[slot(D::panY)]==100&&f.axes[4]==-5&&f.axes[0]==0);
+    // 2D outputs are independent of the dominant gate and 3D mapping.
+    sn::Settings gated;gated.dominant=true;gated.axisMap[5]=D::scrollX;
+    f=sn::filter(e,gated,&out2d);CHECK(out2d[slot(D::scrollX)]==-5&&f.axes[3]==100&&f.axes[2]==0);
+    CHECK(D::valid(-1)&&D::valid(13)&&!D::valid(-2)&&!D::valid(14));
     CHECK(sn::deviceSpec(0x046d,0xc627));CHECK(!sn::deviceSpec(0x256f,0xc671));
     sn::KeyState keys;std::array<int,32> mappings;mappings.fill(-1);mappings[0]=12;mappings[1]=12;
     std::array<uint64_t,32> modifiers{};modifiers[0]=0x100000;

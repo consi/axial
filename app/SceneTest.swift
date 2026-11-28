@@ -46,6 +46,7 @@ final class TestRenderer: NSObject, SCNSceneRendererDelegate {
     private var gain = SIMD8<Double>(repeating: 1)
     private var deadzone = SIMD8<Double>(repeating: 0)
     private var dominant = false
+    private var axisMap = [0, 1, 2, 3, 4, 5]
     private var device: UInt32 = 0
     private var resetRequested = false
     private var lastTime: TimeInterval = 0
@@ -63,13 +64,14 @@ final class TestRenderer: NSObject, SCNSceneRendererDelegate {
     }
     func configure(device: UInt32, profile: Profile) {
         lock.lock()
-        let oldDevice = self.device, oldGain = gain, oldDeadzone = deadzone, oldDominant = dominant
+        let oldDevice = self.device, oldGain = gain, oldDeadzone = deadzone, oldDominant = dominant, oldAxisMap = axisMap
         self.device = device;dominant = profile.dominant
+        axisMap = profile.axisMap
         for i in 0..<6 {
             gain[i] = ((i < 3 && !profile.translation) || (i >= 3 && !profile.rotation)) ? 0 : profile.gain[i] * (profile.invert[i] ? -1 : 1)
             deadzone[i] = profile.deadzone[i]
         }
-        let changed = oldDevice != device || oldGain != gain || oldDeadzone != deadzone || oldDominant != dominant
+        let changed = oldDevice != device || oldGain != gain || oldDeadzone != deadzone || oldDominant != dominant || oldAxisMap != axisMap
         lock.unlock()
         if changed {notifyActivity()}
     }
@@ -88,16 +90,19 @@ final class TestRenderer: NSObject, SCNSceneRendererDelegate {
         lastTime = 0;idleReported = false;frameLock.unlock()
     }
     private func axes() -> SIMD8<Double> {
-        lock.lock();let device = self.device, gain = self.gain, deadzone = self.deadzone, dominant = self.dominant;lock.unlock()
-        var values = SIMD8<Double>.zero;var buttons: UInt32 = 0
-        withUnsafeMutableBytes(of: &values) {bytes in
+        lock.lock();let device = self.device, gain = self.gain, deadzone = self.deadzone, dominant = self.dominant, axisMap = self.axisMap;lock.unlock()
+        var raw = SIMD8<Double>.zero;var buttons: UInt32 = 0
+        withUnsafeMutableBytes(of: &raw) {bytes in
             _ = previewRead(device, bytes.bindMemory(to: Double.self).baseAddress!, &buttons)
         }
-        for i in 0..<6 {let x = values[i];values[i] = (x < 0 ? -1 : 1) * max(0, abs(x) - deadzone[i]) * gain[i]}
-        if dominant, let index = (0..<6).max(by: {abs(values[$0]) < abs(values[$1])}) {
-            for i in 0..<6 where i != index {values[i] = 0}
+        var values = SIMD8<Double>.zero
+        for i in 0..<6 {let x = raw[i];values[i] = (x < 0 ? -1 : 1) * max(0, abs(x) - deadzone[i]) * gain[i]}
+        var remapped = SIMD8<Double>.zero
+        for src in 0..<6 {let d = axisMap[src];if d >= 0 && d < 6 {remapped[d] = values[src]}}
+        if dominant, let index = (0..<6).max(by: {abs(remapped[$0]) < abs(remapped[$1])}) {
+            for i in 0..<6 where i != index {remapped[i] = 0}
         }
-        return values
+        return remapped
     }
     var needsFrames: Bool {
         lock.lock();let reset = resetRequested;lock.unlock()

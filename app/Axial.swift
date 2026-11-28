@@ -13,6 +13,11 @@ struct Profile: Codable, Equatable {
     var gain: [Double] = Array(repeating: 1, count: 6)
     var deadzone: [Double] = Array(repeating: 0, count: 6)
     var invert: [Bool] = Array(repeating: false, count: 6)
+    // axisMap[i] = destination driven by physical axis i (Destination in
+    // core.hpp): 0-5 the 3D axes, 6-13 2D outputs, -1 none. No two axes share
+    // a destination; any number may be none.
+    var axisMap: [Int] = [0, 1, 2, 3, 4, 5]
+    static let destinations = -1...13
     var dominant = false
     var translation = true
     var rotation = true
@@ -25,6 +30,7 @@ struct Profile: Codable, Equatable {
         gain = try c.decodeIfPresent([Double].self, forKey: .gain) ?? gain
         deadzone = try c.decodeIfPresent([Double].self, forKey: .deadzone) ?? deadzone
         invert = try c.decodeIfPresent([Bool].self, forKey: .invert) ?? invert
+        axisMap = try c.decodeIfPresent([Int].self, forKey: .axisMap) ?? axisMap
         dominant = try c.decodeIfPresent(Bool.self, forKey: .dominant) ?? dominant
         translation = try c.decodeIfPresent(Bool.self, forKey: .translation) ?? translation
         rotation = try c.decodeIfPresent(Bool.self, forKey: .rotation) ?? rotation
@@ -32,8 +38,12 @@ struct Profile: Codable, Equatable {
         led = try c.decodeIfPresent(Bool.self, forKey: .led) ?? led
         buttons = try c.decodeIfPresent([ButtonAction].self, forKey: .buttons) ?? buttons
         buttons += Array(repeating: ButtonAction(), count: max(0, 32 - buttons.count))
-        guard gain.count == 6, deadzone.count == 6, invert.count == 6, buttons.count == 32 else {
+        guard gain.count == 6, deadzone.count == 6, invert.count == 6, axisMap.count == 6, buttons.count == 32 else {
             throw DecodingError.dataCorrupted(.init(codingPath: decoder.codingPath, debugDescription: "Invalid profile dimensions"))
+        }
+        var seen = Set<Int>()
+        for value in axisMap where !Profile.destinations.contains(value) || (value >= 0 && !seen.insert(value).inserted) {
+            throw DecodingError.dataCorrupted(.init(codingPath: decoder.codingPath, debugDescription: "Invalid axis map"))
         }
     }
 }
@@ -489,6 +499,21 @@ struct SettingsView: View {
                 }
             }
             }
+            GroupBox("Axis remapping") {
+                LazyVGrid(columns: Array(repeating: GridItem(.flexible()), count: 3), spacing: 6) {
+                    ForEach(0..<6, id: \.self) { i in
+                        HStack(spacing: 6) {
+                            Text(axes[i]).font(.headline).frame(width: 80, alignment: .leading)
+                            NativePopup(label: "Output for \(axes[i])",
+                                selection: String(model.profile.axisMap[i]),
+                                choices: axisChoices(selected: model.profile.axisMap[i]), height: 24
+                            ) { choice in if let d = Int(choice) {setAxisDestination(d, for: i)} }
+                                .popupSurface()
+                        }
+                    }
+                }
+                .padding(4)
+            }
             HStack(spacing: 12) {
                 Button("Reset this profile") {model.edit {$0 = Profile()}}
                 Button("Calibrate…") {confirmCalibration = true}
@@ -503,6 +528,34 @@ struct SettingsView: View {
             Button("Cancel", role: .cancel) {}
         } message: {
             Text("Let go of the cap and do not touch it until the LED stops blinking. The controller's current position becomes its rest position.")
+        }
+    }
+    // Every destination the service accepts is offered. A popup whose
+    // selection has no matching item keeps showing its previous item, so a
+    // hidden destination would display as a stale choice; any value without
+    // a name still gets an item of its own.
+    private var destinations: [(Int, String)] {
+        (0..<6).map { ($0, axes[$0]) } + [
+            (7, "Scroll wheel (vertical)"), (6, "Scroll wheel (horizontal)"),
+            (11, "Pan (X)"), (12, "Pan (Y)"),
+            (8, "Zoom (pinch)"), (13, "Zoom (\u{2318}+ / \u{2318}\u{2212})"),
+            (9, "Arrows (Left/Right)"), (10, "Arrows (Up/Down)"),
+            (-1, "None"),
+        ]
+    }
+    private func axisChoices(selected: Int) -> [PopupChoice] {
+        var choices = destinations.map { PopupChoice(String($0.0), $0.1) }
+        if !destinations.contains(where: { $0.0 == selected }) {choices.append(PopupChoice(String(selected), "Unknown (\(selected))"))}
+        return choices
+    }
+    // Choosing a destination another axis already drives swaps the two;
+    // None is never held exclusively, so choosing it swaps nothing.
+    private func setAxisDestination(_ destination: Int, for axis: Int) {
+        model.edit { p in
+            if destination >= 0, let j = p.axisMap.firstIndex(of: destination), j != axis {
+                p.axisMap[j] = p.axisMap[axis]
+            }
+            p.axisMap[axis] = destination
         }
     }
     var buttons: some View {
