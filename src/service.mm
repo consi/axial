@@ -5,6 +5,7 @@
 #include "axial/keys.hpp"
 #include "axial/application.hpp"
 #include "axial/web.hpp"
+#include "keyboard_layout.hpp"
 #include <atomic>
 #include <cstdio>
 #include <functional>
@@ -288,24 +289,41 @@ void updateZoom(float value,double seconds){
 }
 // Arrow keys are held while the axis is past keyThreshold.
 // Bits: 0=Left(123) 1=Right(124) 2=Down(125) 3=Up(126).
+// Real arrow keys carry the Fn and numeric-pad flags; modifiers already held
+// (on the keyboard or through a button mapping) are kept, so Shift+arrow
+// still extends a selection.
 uint8_t arrowsHeld=0;
+uint64_t arrowFlags(){
+    constexpr uint64_t modifiers=kCGEventFlagMaskShift|kCGEventFlagMaskControl|kCGEventFlagMaskAlternate|kCGEventFlagMaskCommand;
+    return (CGEventSourceFlagsState(kCGEventSourceStateCombinedSessionState)&modifiers)|kCGEventFlagMaskNumericPad|kCGEventFlagMaskSecondaryFn;
+}
 void setArrows(uint8_t want){
     static constexpr int codes[4]{123,124,125,126};
     uint8_t pressed=want&~arrowsHeld,released=arrowsHeld&~want;
-    for(int i=0;i<4;++i)if(released&(1u<<i))postKey(codes[i],false,0);
-    for(int i=0;i<4;++i)if(pressed&(1u<<i))postKey(codes[i],true,0);
+    if(!pressed&&!released)return;
+    uint64_t flags=arrowFlags();
+    for(int i=0;i<4;++i)if(released&(1u<<i))postKey(codes[i],false,flags);
+    for(int i=0;i<4;++i)if(pressed&(1u<<i))postKey(codes[i],true,flags);
     arrowsHeld=want;
 }
-// Keyboard zoom presses Cmd+= or Cmd+- at a rate set by the deflection; the
-// first press is immediate when the axis crosses keyThreshold.
+// Keyboard zoom presses Cmd+(zoom in) or Cmd+- at a rate set by the
+// deflection; the first press is immediate when the axis crosses keyThreshold.
+// Key codes are positions, not characters, so the keys come from the current
+// keyboard layout (watchZoomKeys, on the main thread), packed as
+// in-code | in-shift<<8 | out-code<<16 | out-shift<<24. The default is the
+// US layout's = and -.
+constexpr uint32_t packZoomKeys(int in,bool inShift,int out,bool outShift){return uint32_t(in)|uint32_t(inShift)<<8|uint32_t(out)<<16|uint32_t(outShift)<<24;}
+std::atomic<uint32_t> zoomKeys{packZoomKeys(24,false,27,false)}; // kVK_ANSI_Equal, kVK_ANSI_Minus
+void pressZoomKey(bool in){
+    uint32_t keys=zoomKeys.load(std::memory_order_relaxed)>>(in?0:16);
+    uint64_t flags=kCGEventFlagMaskCommand|(keys&0x100?kCGEventFlagMaskShift:0);
+    postKey(int(keys&0xff),true,flags);postKey(int(keys&0xff),false,flags);
+}
 bool keyZoomEngaged=false;
 void updateKeyZoom(float value,double seconds){
     if(std::abs(value)<=keyThreshold){keyZoomSteps={};keyZoomEngaged=false;return;}
     if(!keyZoomEngaged){keyZoomEngaged=true;keyZoomSteps.value=1;}
-    for(int32_t n=keyZoomSteps.take(std::abs(value)*keyZoomStepsPerSecond*seconds);n>0;--n){
-        int key=value>0?24:27; // kVK_ANSI_Equal, kVK_ANSI_Minus
-        postKey(key,true,kCGEventFlagMaskCommand);postKey(key,false,kCGEventFlagMaskCommand);
-    }
+    for(int32_t n=keyZoomSteps.take(std::abs(value)*keyZoomStepsPerSecond*seconds);n>0;--n)pressZoomKey(value>0);
 }
 // Ends every 2D output: gestures complete, held keys are released. Called on
 // profile and focus changes, device removal, framework clients taking over,
@@ -790,6 +808,7 @@ int main(int argc,char** argv) {@autoreleasepool {
     };
     id observer=[NSWorkspace.sharedWorkspace.notificationCenter addObserverForName:NSWorkspaceDidActivateApplicationNotification object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification*){updateFocus();}];
     updateFocus();
+    if(!mockMode)sn::watchZoomKeys([](sn::ZoomKeys k){zoomKeys.store(packZoomKeys(k.in,k.inShift,k.out,k.outShift),std::memory_order_relaxed);}); // 2D output is off in mock mode
     IOHIDManagerRef hid=nullptr;
     if(!mockMode){
         hid=IOHIDManagerCreate(kCFAllocatorDefault,kIOHIDOptionsTypeNone);
