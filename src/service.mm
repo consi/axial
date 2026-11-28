@@ -156,110 +156,188 @@ void postKey(int key,bool down,uint64_t modifiers){
     CGEventRef e=CGEventCreateKeyboardEvent(nullptr,CGKeyCode(key),down);
     if(e){CGEventSetFlags(e,CGEventFlags(modifiers));CGEventPost(kCGHIDEventTap,e);CFRelease(e);}
 }
-// 2D app mode: relative scroll, pan and magnify for apps that do not use a
-// compatibility framework. Values arrive pre-filtered, routed by the
-// profile's axis destinations 6-12 (Scroll X, Scroll Wheel, Zoom,
-// Arrows Left/Right, Arrows Up/Down, Pan X, Pan Y).
-constexpr CGEventType smartMagnifyType=static_cast<CGEventType>(31); // NSEventTypeSmartMagnify; absent from public CGEventTypes.h
-// Precise-scroll (pan) gesture state. A real trackpad two-finger pan is a
-// full gesture lifecycle: began -> changed... -> ended -> momentum began ->
-// momentum changed... -> momentum ended. The scroll view's edge behaviour
-// (rubber-banding and the bounce-back) only engages when the gesture carries
-// momentum, and a gesture left "in flight" (no ended/momentum) makes apps
-// like Maps swallow later mouse-wheel ticks or flush a pending delta on click.
-// All of this runs on the serial inputQueue, so the plain (non-atomic) state
-// below is safe without locks.
-std::atomic<bool> panGestureActive{false};
-static bool    momentumRunning=false;
-static CGFloat momVelX=0,momVelY=0;  // running momentum velocity
-static int32_t panVelX=0,panVelY=0;  // release velocity (last moving delta)
-static uint64_t panLastEndNs=0;      // last gesture end, for the re-begin cooldown
-constexpr uint64_t panRebeginNs=150'000'000; // 150ms cooldown after an end (suppresses spring-back wobble)
-constexpr int32_t  panMaxVel=60;      // cap the momentum start speed (px per event)
+// 2D outputs: wheel scroll, pan, zoom and keys for apps that do not use a
+// compatibility framework. route() feeds each motion report's Outputs2D here.
+// Everything below runs on the serial inputQueue, so it needs no locks.
+//
+// Rates are per second and integrated over the measured report interval, so
+// speed does not depend on the device's report rate; fractional remainders
+// carry over between reports, so slow deflections still move. The defaults
+// reproduce the original per-report tuning at the 8 ms (125 Hz) cadence of
+// the SpaceExplorer capture in tests/fixtures. Values are post-gain axis units.
+constexpr double nominalReportSeconds=.008;          // interval assumed after a pause
+constexpr uint64_t maxReportGapNs=50'000'000;        // a longer gap is a pause, not motion
+constexpr double fullDeflection=350;                 // typical full-scale axis reading at gain 1
+constexpr double wheelLinesPerSecond=.05/nominalReportSeconds;  // per axis unit
+constexpr double panPixelsPerSecond=.25/nominalReportSeconds;   // per axis unit
+constexpr double zoomPerSecond=1.5/fullDeflection;   // magnification per second per axis unit
+constexpr double keyZoomStepsPerSecond=8/fullDeflection; // Cmd+=/Cmd+- presses per second per axis unit
+constexpr float keyThreshold=16;                     // deflection that holds an arrow / starts key zoom
+// Pan momentum: a real two-finger pan ends with a decaying momentum tail,
+// which scroll views need for edge rubber-banding and bounce-back.
+constexpr double momentumStepSeconds=.010;
+constexpr double momentumDecay=.90;                  // velocity kept per step
+constexpr double momentumMaxPixels=60;               // fastest momentum start, per step
+constexpr uint64_t panRebeginNs=150'000'000;         // ignore spring-back wobble right after a pan ends
+constexpr uint64_t accessibilityRecheckNs=1'000'000'000;
 
-void postPan(CGFloat x,CGFloat y,int32_t phase){
-    CGEventRef e=CGEventCreateScrollWheelEvent2(nullptr,kCGScrollEventUnitPixel,2,(int32_t)y,(int32_t)x,0);
+// AXIsProcessTrusted is an IPC to the TCC daemon; at report rate, cache it.
+bool accessibilityTrusted(){
+    static uint64_t checked=0;static bool trusted=false;
+    uint64_t t=now();
+    if(!checked||t-checked>=accessibilityRecheckNs){trusted=AXIsProcessTrusted();checked=t;}
+    return trusted;
+}
+struct Remainder {
+    double value=0;
+    // Adds rate*seconds and returns the whole units ready to emit.
+    int32_t take(double amount){value+=amount;double whole=std::trunc(value);value-=whole;return int32_t(whole);}
+};
+uint32_t output2DDevice=0;   // device whose motion currently drives 2D output
+uint64_t last2DNs=0;
+Remainder wheelX,wheelY,panX,panY,keyZoomSteps;
+
+void postPan(int32_t x,int32_t y,CGScrollPhase phase,CGMomentumScrollPhase momentum){
+    CGEventRef e=CGEventCreateScrollWheelEvent2(nullptr,kCGScrollEventUnitPixel,2,y,x,0);
     if(!e)return;
     CGEventSetIntegerValueField(e,kCGScrollWheelEventScrollPhase,phase);
+    CGEventSetIntegerValueField(e,kCGScrollWheelEventMomentumPhase,momentum);
     CGEventPost(kCGHIDEventTap,e);CFRelease(e);
 }
-// Plays out a decaying momentum tail on the inputQueue. The scroll view uses
-// this to glide to a stop and to rubber-band / bounce back at content edges.
+void postGesturePan(int32_t x,int32_t y,CGScrollPhase phase){postPan(x,y,phase,kCGMomentumScrollPhaseNone);}
+void postMomentum(int32_t x,int32_t y,CGMomentumScrollPhase momentum){postPan(x,y,CGScrollPhase(0),momentum);}
+bool panActive=false;
+uint64_t panLastEndNs=0;
+double panReleaseX=0,panReleaseY=0;  // momentum start velocity, pixels per step
+// The generation identifies the current tail; a stale scheduled step from an
+// earlier tail sees a different value and stops, so two tails never interleave.
+bool momentumActive=false;
+uint64_t momentumGeneration=0;
+double momentumX=0,momentumY=0;
+void momentumStep(uint64_t generation);
+void scheduleMomentum(uint64_t generation){
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW,int64_t(momentumStepSeconds*1e9)),inputQueue,^{momentumStep(generation);});
+}
+void momentumStep(uint64_t generation){
+    if(!momentumActive||generation!=momentumGeneration)return;
+    momentumX*=momentumDecay;momentumY*=momentumDecay;
+    if(momentumX*momentumX+momentumY*momentumY<1){momentumActive=false;postMomentum(0,0,kCGMomentumScrollPhaseEnd);return;}
+    postMomentum(int32_t(momentumX),int32_t(momentumY),kCGMomentumScrollPhaseContinue);
+    scheduleMomentum(generation);
+}
+void stopMomentum(){ // always completes the tail so apps do not stay in momentum
+    if(!momentumActive)return;
+    momentumActive=false;++momentumGeneration;
+    postMomentum(0,0,kCGMomentumScrollPhaseEnd);
+}
 void startMomentum(){
-    if(std::abs(panVelX)<=1&&std::abs(panVelY)<=1){
-        postPan(0,0,4);postPan(0,0,6); // empty momentum: the gesture still completes cleanly
+    if(std::abs(panReleaseX)<=1&&std::abs(panReleaseY)<=1){
+        postMomentum(0,0,kCGMomentumScrollPhaseBegin);postMomentum(0,0,kCGMomentumScrollPhaseEnd); // empty tail: the gesture still completes
         return;
     }
-    momentumRunning=true;
-    momVelX=panVelX;momVelY=panVelY;
-    const CGFloat decay=0.90;
-    postPan(momVelX,momVelY,4); // 4 = momentum began
-    __block void(^step)(void)=^{
-        if(!momentumRunning)return;
-        momVelX*=decay;momVelY*=decay;
-        if(momVelX*momVelX+momVelY*momVelY<1.0){
-            postPan(0,0,6); // 6 = momentum ended
-            momentumRunning=false;
-            return;
-        }
-        postPan(momVelX,momVelY,5); // 5 = momentum changed
-        dispatch_after(dispatch_time(DISPATCH_TIME_NOW,(int64_t)(10'000'000)),inputQueue,step);
-    };
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW,(int64_t)(10'000'000)),inputQueue,step);
+    momentumActive=true;uint64_t generation=++momentumGeneration;
+    momentumX=panReleaseX;momentumY=panReleaseY;
+    postMomentum(int32_t(momentumX),int32_t(momentumY),kCGMomentumScrollPhaseBegin);
+    scheduleMomentum(generation);
 }
-void endPanGesture(){ // natural settle: end the gesture and let it glide to a stop
-    if(!panGestureActive.exchange(false))return;
-    panLastEndNs=now();
-    postPan(0,0,3); // 3 = ended
-    startMomentum();
+void endPan(bool momentum){
+    panX=panY={};
+    if(!panActive){if(!momentum)stopMomentum();return;}
+    panActive=false;panLastEndNs=now();
+    postGesturePan(0,0,kCGScrollPhaseEnded);
+    if(momentum)startMomentum();
+    else{postMomentum(0,0,kCGMomentumScrollPhaseBegin);postMomentum(0,0,kCGMomentumScrollPhaseEnd);}
 }
-void cancelPanGesture(){ // forced (profile change / focus): end, no new momentum
-    momentumRunning=false;
-    if(panGestureActive.exchange(false)){
-        panLastEndNs=now();
-        postPan(0,0,3); // ended
-        postPan(0,0,4);postPan(0,0,6); // empty momentum so the gesture completes
-    }
+void updatePan(float x,float y,double seconds){
+    if(x==0&&y==0){endPan(true);return;} // settled: end and glide to a stop
+    double rateX=x*panPixelsPerSecond,rateY=y*panPixelsPerSecond;
+    panReleaseX=std::clamp(rateX*momentumStepSeconds,-momentumMaxPixels,momentumMaxPixels);
+    panReleaseY=std::clamp(rateY*momentumStepSeconds,-momentumMaxPixels,momentumMaxPixels);
+    if(!panActive&&now()-panLastEndNs<panRebeginNs){panX=panY={};return;}
+    int32_t dx=panX.take(rateX*seconds),dy=panY.take(rateY*seconds);
+    if(!panActive){stopMomentum();panActive=true;postGesturePan(dx,dy,kCGScrollPhaseBegan);}
+    else if(dx||dy)postGesturePan(dx,dy,kCGScrollPhaseChanged);
 }
-void postScroll(CGFloat x,CGFloat y,bool precise) {
-    if(!precise){ // coarse mouse-wheel: no phases
-        if(x==0&&y==0)return;
-        CGEventRef e=CGEventCreateScrollWheelEvent2(nullptr,kCGScrollEventUnitLine,2,(int32_t)y,(int32_t)x,0);
-        if(!e)return;
-        CGEventPost(kCGHIDEventTap,e);CFRelease(e);
-        return;
-    }
-    const uint64_t t=now();
-    const int32_t dx=(int32_t)x, dy=(int32_t)y; // horizontal, vertical
-    if(dx==0&&dy==0){if(panGestureActive)endPanGesture();return;} // settled: end + momentum tail
-    panVelX=std::clamp(dx,-panMaxVel,panMaxVel);
-    panVelY=std::clamp(dy,-panMaxVel,panMaxVel);
-    if(!panGestureActive){
-        if(t-panLastEndNs<panRebeginNs)return; // spring-back wobble right after an end: ignore
-        momentumRunning=false; // a fresh grab cancels any running momentum
-        panGestureActive=true;
-        postPan(dx,dy,1); // 1 = began
-    }else{
-        postPan(dx,dy,2); // 2 = changed
-    }
+// Pinch zoom is posted as a trackpad magnify gesture. Gesture events are
+// absent from the public CoreGraphics API; the event type and field numbers
+// below are undocumented, come from public reverse engineering (Calftrail
+// TouchSynthesis) and are the same ones Mac Mouse Fix relies on. A future
+// macOS may ignore them; keyZoom (Cmd+=/Cmd+-) is the documented fallback.
+constexpr CGEventType gestureEventType=CGEventType(29);   // NSEventTypeGesture
+constexpr CGEventField gestureHIDTypeField=CGEventField(110);
+constexpr CGEventField gesturePhaseField=CGEventField(132);  // IOHIDEventPhaseBits
+constexpr CGEventField gestureZoomField=CGEventField(113);   // magnification delta
+constexpr int64_t hidZoomEventType=8;                      // kIOHIDEventTypeZoom
+constexpr int64_t gestureBegan=1,gestureChanged=2,gestureEnded=4;
+bool zoomActive=false;
+void postZoom(double magnification,int64_t phase){
+    CGEventRef e=CGEventCreate(nullptr); // located at the pointer, like a trackpad pinch
+    if(!e)return;
+    CGEventSetType(e,gestureEventType);
+    CGEventSetIntegerValueField(e,gestureHIDTypeField,hidZoomEventType);
+    CGEventSetIntegerValueField(e,gesturePhaseField,phase);
+    CGEventSetDoubleValueField(e,gestureZoomField,magnification);
+    CGEventPost(kCGSessionEventTap,e);CFRelease(e);
 }
-void post2D(const int16_t v[7]) {
-    if(!AXIsProcessTrusted())return;
-    postScroll(v[0]*.05f,v[1]*.05f,false);
-    postScroll(v[5]*.25f,v[6]*.25f,true);
-    if(v[2]) {
-        CGPoint at=[NSEvent mouseLocation];
-        CGEventRef magnify=CGEventCreate(nullptr);
-        if(magnify){CGEventSetType(magnify,smartMagnifyType);CGEventSetLocation(magnify,at);
-            CGEventSetDoubleValueField(magnify,kCGScrollWheelEventDeltaAxis1,v[2]*.0002);
-            CGEventPost(kCGHIDEventTap,magnify);CFRelease(magnify);}
-    }
+void endZoom(){if(zoomActive){zoomActive=false;postZoom(0,gestureEnded);}}
+void updateZoom(float value,double seconds){
+    if(value==0){endZoom();return;}
+    double delta=value*zoomPerSecond*seconds;
+    if(!zoomActive){zoomActive=true;postZoom(delta,gestureBegan);}
+    else postZoom(delta,gestureChanged);
 }
-// Arrow-key state for 2D destinations 9 (Left/Right) and 10 (Up/Down).
+// Arrow keys are held while the axis is past keyThreshold.
 // Bits: 0=Left(123) 1=Right(124) 2=Down(125) 3=Up(126).
-std::atomic<uint8_t> arrowHeld{0};
-std::atomic<bool> arrowRelease{false};
-constexpr int16_t arrowThreshold=16;
+uint8_t arrowsHeld=0;
+void setArrows(uint8_t want){
+    static constexpr int codes[4]{123,124,125,126};
+    uint8_t pressed=want&~arrowsHeld,released=arrowsHeld&~want;
+    for(int i=0;i<4;++i)if(released&(1u<<i))postKey(codes[i],false,0);
+    for(int i=0;i<4;++i)if(pressed&(1u<<i))postKey(codes[i],true,0);
+    arrowsHeld=want;
+}
+// Keyboard zoom presses Cmd+= or Cmd+- at a rate set by the deflection; the
+// first press is immediate when the axis crosses keyThreshold.
+bool keyZoomEngaged=false;
+void updateKeyZoom(float value,double seconds){
+    if(std::abs(value)<=keyThreshold){keyZoomSteps={};keyZoomEngaged=false;return;}
+    if(!keyZoomEngaged){keyZoomEngaged=true;keyZoomSteps.value=1;}
+    for(int32_t n=keyZoomSteps.take(std::abs(value)*keyZoomStepsPerSecond*seconds);n>0;--n){
+        int key=value>0?24:27; // kVK_ANSI_Equal, kVK_ANSI_Minus
+        postKey(key,true,kCGEventFlagMaskCommand);postKey(key,false,kCGEventFlagMaskCommand);
+    }
+}
+// Ends every 2D output: gestures complete, held keys are released. Called on
+// profile and focus changes, device removal, framework clients taking over,
+// mock mode and lost accessibility, so nothing is left stuck.
+void stop2D(){
+    endPan(false);endZoom();setArrows(0);
+    wheelX=wheelY=keyZoomSteps={};keyZoomEngaged=false;
+    last2DNs=0;output2DDevice=0;
+}
+void post2D(uint32_t device,const Outputs2D& v){
+    namespace D=Destination;
+    auto at=[&](int d){return v[size_t(d-D::first2D)];};
+    uint64_t t=now();
+    double seconds=output2DDevice==device&&last2DNs&&t>last2DNs&&t-last2DNs<=maxReportGapNs?(t-last2DNs)*1e-9:nominalReportSeconds;
+    output2DDevice=device;last2DNs=t;
+    float sx=at(D::scrollX),sy=at(D::scrollY);
+    if(sx==0&&sy==0)wheelX=wheelY={};
+    else{
+        int32_t lx=wheelX.take(sx*wheelLinesPerSecond*seconds),ly=wheelY.take(sy*wheelLinesPerSecond*seconds);
+        if(lx||ly){
+            CGEventRef e=CGEventCreateScrollWheelEvent2(nullptr,kCGScrollEventUnitLine,2,ly,lx,0);
+            if(e){CGEventPost(kCGHIDEventTap,e);CFRelease(e);}
+        }
+    }
+    updatePan(at(D::panX),at(D::panY),seconds);
+    updateZoom(at(D::zoom),seconds);
+    float ax=at(D::arrowsX),ay=at(D::arrowsY);uint8_t want=0;
+    if(ax>keyThreshold)want|=0x02;else if(ax<-keyThreshold)want|=0x01;
+    if(ay>keyThreshold)want|=0x08;else if(ay<-keyThreshold)want|=0x04;
+    setArrows(want);
+    updateKeyZoom(at(D::keyZoom),seconds);
+}
 void clearHeld(uint32_t device=0){
     heldKeys.release(device,postKey);
 }
@@ -337,8 +415,8 @@ void route(const Event& raw) {
             default:break;
         }
     }
-    int16_t scroll2d[7]{};
-    Event e=filter(raw,selected->motion,scroll2d);
+    Outputs2D out2d{};
+    Event e=filter(raw,selected->motion,&out2d);
     e.buttons&=~suppressed;
     if(webServer)webServer->receive(e);
     for(auto& p:peers) if(p.fd>=0&&p.registered&&!p.injecting) {
@@ -346,34 +424,18 @@ void route(const Event& raw) {
         else if(mockMode||p.foreground||raw.kind==Kind::added||raw.kind==Kind::removed||raw.kind==Kind::reset)
             enqueue(p,e);
     }
-    if(std::any_of(selected->motion.axisMap.begin(),selected->motion.axisMap.end(),[](int d){return d>=6;})&&!mockMode&&raw.kind==Kind::motion) {
-        bool frameworkClient=false;
-        for(auto& p:peers)if(p.fd>=0&&p.registered&&p.foreground){frameworkClient=true;break;}
-        if(!frameworkClient)post2D(scroll2d);else cancelPanGesture(); // a framework client now owns the input; release any in-flight pan
-        if(AXIsProcessTrusted()){
-            uint8_t want=0;
-            if(!frameworkClient){
-                if(scroll2d[3]>arrowThreshold)want|=0x02;
-                else if(scroll2d[3]<-arrowThreshold)want|=0x01;
-                if(scroll2d[4]>arrowThreshold)want|=0x08;
-                else if(scroll2d[4]<-arrowThreshold)want|=0x04;
-            }
-            if(arrowRelease.exchange(false))want=0;
-            uint8_t held=arrowHeld.load();
-            if(want!=held){
-                uint8_t pressed=want&~held,released=held&~want;
-                if(pressed&0x01)postKey(123,true,0);
-                if(pressed&0x02)postKey(124,true,0);
-                if(pressed&0x04)postKey(125,true,0);
-                if(pressed&0x08)postKey(126,true,0);
-                if(released&0x01)postKey(123,false,0);
-                if(released&0x02)postKey(124,false,0);
-                if(released&0x04)postKey(125,false,0);
-                if(released&0x08)postKey(126,false,0);
-                arrowHeld.store(want);
-            }
-        }
+    // 2D output follows the device driving it. Other devices' reports do not
+    // interrupt it; removal, focus resets and loss of eligibility end it.
+    if(raw.kind==Kind::motion){
+        bool wants2D=std::any_of(selected->motion.axisMap.begin(),selected->motion.axisMap.end(),[](int d){return d>=Destination::first2D;});
+        auto frameworkClient=[]{ // a framework client owns the input when it is in front
+            for(auto& p:peers)if(p.fd>=0&&p.registered&&p.foreground)return true;
+            return false;
+        };
+        if(wants2D&&!mockMode&&!frameworkClient()&&accessibilityTrusted())post2D(raw.device,out2d);
+        else if(output2DDevice==raw.device)stop2D();
     }
+    else if((raw.kind==Kind::removed&&output2DDevice==raw.device)||raw.kind==Kind::reset)stop2D();
     if(raw.kind==Kind::buttons&&!mockMode) {
         KeyWork work;work.device=raw.device;work.buttons=e.buttons;work.keys=selected->keys;work.modifiers=selected->modifiers;submitKeyWork(work);
     }
@@ -382,8 +444,7 @@ void route(const Event& raw) {
 void resetFocus() {for(auto& h:hidDevices)if(h.device)h.suppressedButtons=h.decoder.state.buttons;Event e;e.kind=Kind::reset;e.received=now();route(e);}
 void selectProfile() {
     activeProfile=Profile{};
-    arrowRelease.store(true);
-    cancelPanGesture(); // profile change: release any in-flight pan so wheel scroll resumes
+    stop2D(); // the new profile may route differently: complete gestures, release keys
     if(!configuration)return;
     auto it=configuration->profiles.find(foregroundBundle);
     if(it==configuration->profiles.end())it=configuration->profiles.find("*");
@@ -545,13 +606,13 @@ std::unique_ptr<Configuration> parseConfig(NSDictionary* d) {
         NSArray* axisMap=v[@"axisMap"];
         if(axisMap){
             if(![axisMap isKindOfClass:NSArray.class]||axisMap.count!=6)return nullptr;
-            std::array<bool,14> seen{};
+            std::array<bool,Destination::last+1> seen{};
             for(int i=0;i<6;++i){
                 if(!number(axisMap[i]))return nullptr;
-                int x=[axisMap[i] intValue];
-                // Destination: 0-5 3D, 6-12 2D, -1 unassigned. No two axes share a destination.
-                if(x<-1||x>12||seen[x+1])return nullptr;
-                seen[x+1]=true;
+                double value=[axisMap[i] doubleValue];
+                if(value<Destination::none||value>Destination::last||std::floor(value)!=value)return nullptr;
+                int x=int(value); // destination of physical axis i; any number may be none
+                if(x>=0){if(seen[x])return nullptr;seen[x]=true;}
                 p.motion.axisMap[i]=x;
             }
         }

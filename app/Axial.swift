@@ -13,10 +13,11 @@ struct Profile: Codable, Equatable {
     var gain: [Double] = Array(repeating: 1, count: 6)
     var deadzone: [Double] = Array(repeating: 0, count: 6)
     var invert: [Bool] = Array(repeating: false, count: 6)
-    // axisMap[i] = destination for physical axis i: 0-5 3D, 6-12 2D
-    // (Scroll X, Scroll Wheel, Zoom, Arrows L/R, Arrows U/D, Pan X, Pan Y),
-    // -1 unassigned.
+    // axisMap[i] = destination driven by physical axis i (Destination in
+    // core.hpp): 0-5 the 3D axes, 6-13 2D outputs, -1 none. No two axes share
+    // a destination; any number may be none.
     var axisMap: [Int] = [0, 1, 2, 3, 4, 5]
+    static let destinations = -1...13
     var dominant = false
     var translation = true
     var rotation = true
@@ -41,7 +42,7 @@ struct Profile: Codable, Equatable {
             throw DecodingError.dataCorrupted(.init(codingPath: decoder.codingPath, debugDescription: "Invalid profile dimensions"))
         }
         var seen = Set<Int>()
-        for value in axisMap where value < -1 || value > 12 || !seen.insert(value).inserted {
+        for value in axisMap where !Profile.destinations.contains(value) || (value >= 0 && !seen.insert(value).inserted) {
             throw DecodingError.dataCorrupted(.init(codingPath: decoder.codingPath, debugDescription: "Invalid axis map"))
         }
     }
@@ -503,10 +504,10 @@ struct SettingsView: View {
                     ForEach(0..<6, id: \.self) { i in
                         HStack(spacing: 6) {
                             Text(axes[i]).font(.headline).frame(width: 80, alignment: .leading)
-                            NativePopup(label: "Maps \(axes[i]) to",
+                            NativePopup(label: "Output for \(axes[i])",
                                 selection: String(model.profile.axisMap[i]),
-                                choices: axisChoices(), height: 24
-                            ) { choice in setAxisDestination(Int(choice)!, for: i) }
+                                choices: axisChoices(selected: model.profile.axisMap[i]), height: 24
+                            ) { choice in if let d = Int(choice) {setAxisDestination(d, for: i)} }
                                 .popupSurface()
                         }
                     }
@@ -529,25 +530,29 @@ struct SettingsView: View {
             Text("Let go of the cap and do not touch it until the LED stops blinking. The controller's current position becomes its rest position.")
         }
     }
-    // Destinations offered in the dropdowns. Scroll X (6) is still handled
-    // by the service but hidden: few apps act on it.
-    // Zoom (Pinch, 8) is also hidden: CGEventPost cannot synthesize magnify
-    // events that apps receive — the WindowServer gesture pipeline is closed.
+    // Every destination the service accepts is offered. A popup whose
+    // selection has no matching item keeps showing its previous item, so a
+    // hidden destination would display as a stale choice; any value without
+    // a name still gets an item of its own.
     private var destinations: [(Int, String)] {
-        var d = (0..<6).map { ($0, axes[$0]) }
-        d.append((7, "Scroll Wheel"))
-        d.append((9, "Arrows (Left/Right)"))
-        d.append((10, "Arrows (Up/Down)"))
-        d.append((11, "Pan (X)"))
-        d.append((12, "Pan (Y)"))
-        return d
+        (0..<6).map { ($0, axes[$0]) } + [
+            (7, "Scroll wheel (vertical)"), (6, "Scroll wheel (horizontal)"),
+            (11, "Pan (X)"), (12, "Pan (Y)"),
+            (8, "Zoom (pinch)"), (13, "Zoom (\u{2318}+ / \u{2318}\u{2212})"),
+            (9, "Arrows (Left/Right)"), (10, "Arrows (Up/Down)"),
+            (-1, "None"),
+        ]
     }
-    private func axisChoices() -> [PopupChoice] {
-        destinations.map { PopupChoice(String($0.0), $0.1) } + [PopupChoice("-1", "None")]
+    private func axisChoices(selected: Int) -> [PopupChoice] {
+        var choices = destinations.map { PopupChoice(String($0.0), $0.1) }
+        if !destinations.contains(where: { $0.0 == selected }) {choices.append(PopupChoice(String(selected), "Unknown (\(selected))"))}
+        return choices
     }
+    // Choosing a destination another axis already drives swaps the two;
+    // None is never held exclusively, so choosing it swaps nothing.
     private func setAxisDestination(_ destination: Int, for axis: Int) {
         model.edit { p in
-            if let j = p.axisMap.firstIndex(of: destination), j != axis {
+            if destination >= 0, let j = p.axisMap.firstIndex(of: destination), j != axis {
                 p.axisMap[j] = p.axisMap[axis]
             }
             p.axisMap[axis] = destination

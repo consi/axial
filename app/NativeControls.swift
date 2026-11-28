@@ -52,7 +52,7 @@ struct NativePopup: NSViewRepresentable {
             }
             coordinator.choices = choices;coordinator.label = label
         }
-        if !actionMenu, let index = choices.firstIndex(where: {$0.id == selection}) {control.selectItem(at: index)}
+        if !actionMenu, let index = choices.firstIndex(where: {$0.id == selection}), control.indexOfSelectedItem != index {control.selectItem(at: index)}
         control.isEnabled = enabled;control.setAccessibilityLabel(label)
     }
     func sizeThatFits(_ proposal: ProposedViewSize, nsView: NSPopUpButton, context: Context) -> CGSize? {

@@ -66,7 +66,8 @@ actor ResponsiveControl: ServiceRequesting {
         precondition(bindings.buttons[pro.buttons.first!.id].command == "existing-binding")
         func axisProfile(_ map: String) -> Profile? {try? JSONDecoder().decode(Profile.self, from: Data("{\"axisMap\":\(map)}".utf8))}
         precondition(Profile().axisMap == [0,1,2,3,4,5] && axisProfile("[1,2,0,3,4,5]")?.axisMap == [1,2,0,3,4,5])
-        precondition(axisProfile("[0,0,1,2,3,4]") == nil && axisProfile("[0,1,2,3,4,6]") == nil && axisProfile("[0,1,2]") == nil)
+        precondition(axisProfile("[0,0,1,2,3,4]") == nil && axisProfile("[0,1,2,3,4,14]") == nil && axisProfile("[0,1,2,3,4,-2]") == nil && axisProfile("[0,1,2]") == nil)
+        precondition(axisProfile("[-1,-1,13,7,7,0]") == nil && axisProfile("[-1,-1,13,7,8,0]")?.axisMap == [-1,-1,13,7,8,0])
         let namedPress = ButtonEntry(id: 1, time: Date(timeIntervalSince1970: 0), device: 1, button: 11, pressed: true, reset: false, identity: 0x046dc627)
         let namedRelease = ButtonEntry(id: 2, time: Date(timeIntervalSince1970: 1), device: 1, button: 11, pressed: false, reset: true, identity: 0x046dc627)
         let reusedID = ButtonEntry(id: 3, time: Date(), device: 1, button: 2, pressed: true, reset: false, identity: 0x256fc635)
