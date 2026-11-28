@@ -48,12 +48,24 @@ int main(int argc,char** argv){
     remap.gain[5]=2;f=sn::filter(e,remap);CHECK(f.axes[4]==-10);
     remap.gain[5]=1;remap.deadzone[4]=15;f=sn::filter(e,remap);CHECK(f.axes[5]==5);
     remap.deadzone[4]=0;remap.invert[4]=true;f=sn::filter(e,remap);CHECK(f.axes[5]==-20);
-    // axisMap[i] is the destination of physical axis i: a 3-cycle (which,
-    // unlike a swap, is not its own inverse) sends 0->1, 1->2, 2->0.
-    sn::Settings cycle;cycle.axisMap={1,2,0,3,4,5};e.axes={100,200,300,0,0,0};
-    f=sn::filter(e,cycle);CHECK(f.axes[0]==300&&f.axes[1]==100&&f.axes[2]==200);
-    // The dominant gate picks among routed outputs.
-    cycle.dominant=true;f=sn::filter(e,cycle);CHECK(f.axes[0]==300&&f.axes[1]==0&&f.axes[2]==0);
+    // 2D outputs: axisMap routes a physical axis to a 2D destination
+    // (6=Scroll X, 7=Scroll Wheel, 8=Zoom, 9=Arrows L/R, 10=Arrows U/D,
+    // 11=Pan X, 12=Pan Y); unassigned (-1) stays zero.
+    sn::Settings twoD;int16_t out2d[7]{};
+    twoD.axisMap[0]=6;twoD.axisMap[1]=7;twoD.axisMap[2]=8;
+    e.axes={10,-30,40,100,20,-5};
+    f=sn::filter(e,twoD,out2d);CHECK(out2d[0]==10&&out2d[1]==-30&&out2d[2]==40);
+    twoD.gain[1]=2;twoD.invert[0]=true;f=sn::filter(e,twoD,out2d);CHECK(out2d[0]==-10&&out2d[1]==-60);
+    twoD.axisMap[0]=-1;f=sn::filter(e,twoD,out2d);CHECK(out2d[0]==0&&out2d[1]==-60&&out2d[2]==40);
+    twoD.axisMap[1]=-1;twoD.axisMap[2]=-1;f=sn::filter(e,twoD,out2d);CHECK(out2d[1]==0&&out2d[2]==0);
+    // Arrow destinations 9/10 land in out2d[3]/[4].
+    twoD.axisMap[3]=9;twoD.axisMap[4]=10;f=sn::filter(e,twoD,out2d);CHECK(out2d[3]==100&&out2d[4]==20);
+    // Pan destinations 11/12 land in out2d[5]/[6].
+    twoD.axisMap[3]=11;twoD.axisMap[4]=12;f=sn::filter(e,twoD,out2d);CHECK(out2d[3]==0&&out2d[5]==100&&out2d[6]==20);
+    // 2D slots are independent of the 3D mapping and the dominant gate.
+    sn::Settings twoD2;twoD2.dominant=true;twoD2.axisMap[5]=6;
+    e.axes={10,-30,40,100,20,-5};
+    f=sn::filter(e,twoD2,out2d);CHECK(out2d[0]==-5&&f.axes[3]==100);
     CHECK(sn::deviceSpec(0x046d,0xc627));CHECK(!sn::deviceSpec(0x256f,0xc671));
     sn::KeyState keys;std::array<int,32> mappings;mappings.fill(-1);mappings[0]=12;mappings[1]=12;
     std::array<uint64_t,32> modifiers{};modifiers[0]=0x100000;

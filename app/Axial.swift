@@ -13,7 +13,9 @@ struct Profile: Codable, Equatable {
     var gain: [Double] = Array(repeating: 1, count: 6)
     var deadzone: [Double] = Array(repeating: 0, count: 6)
     var invert: [Bool] = Array(repeating: false, count: 6)
-    // axisMap[i] = output axis driven by physical axis i (a permutation of 0-5).
+    // axisMap[i] = destination for physical axis i: 0-5 3D, 6-12 2D
+    // (Scroll X, Scroll Wheel, Zoom, Arrows L/R, Arrows U/D, Pan X, Pan Y),
+    // -1 unassigned.
     var axisMap: [Int] = [0, 1, 2, 3, 4, 5]
     var dominant = false
     var translation = true
@@ -39,7 +41,7 @@ struct Profile: Codable, Equatable {
             throw DecodingError.dataCorrupted(.init(codingPath: decoder.codingPath, debugDescription: "Invalid profile dimensions"))
         }
         var seen = Set<Int>()
-        for value in axisMap where value < 0 || value > 5 || !seen.insert(value).inserted {
+        for value in axisMap where value < -1 || value > 12 || !seen.insert(value).inserted {
             throw DecodingError.dataCorrupted(.init(codingPath: decoder.codingPath, debugDescription: "Invalid axis map"))
         }
     }
@@ -501,10 +503,10 @@ struct SettingsView: View {
                     ForEach(0..<6, id: \.self) { i in
                         HStack(spacing: 6) {
                             Text(axes[i]).font(.headline).frame(width: 80, alignment: .leading)
-                            NativePopup(label: "Output for \(axes[i])",
+                            NativePopup(label: "Maps \(axes[i]) to",
                                 selection: String(model.profile.axisMap[i]),
-                                choices: axisChoices, height: 24
-                            ) { choice in if let d = Int(choice) {setAxisDestination(d, for: i)} }
+                                choices: axisChoices(), height: 24
+                            ) { choice in setAxisDestination(Int(choice)!, for: i) }
                                 .popupSurface()
                         }
                     }
@@ -527,11 +529,22 @@ struct SettingsView: View {
             Text("Let go of the cap and do not touch it until the LED stops blinking. The controller's current position becomes its rest position.")
         }
     }
-    private var axisChoices: [PopupChoice] {
-        (0..<6).map { PopupChoice(String($0), axes[$0]) }
+    // Destinations offered in the dropdowns. Scroll X (6) is still handled
+    // by the service but hidden: few apps act on it.
+    // Zoom (Pinch, 8) is also hidden: CGEventPost cannot synthesize magnify
+    // events that apps receive — the WindowServer gesture pipeline is closed.
+    private var destinations: [(Int, String)] {
+        var d = (0..<6).map { ($0, axes[$0]) }
+        d.append((7, "Scroll Wheel"))
+        d.append((9, "Arrows (Left/Right)"))
+        d.append((10, "Arrows (Up/Down)"))
+        d.append((11, "Pan (X)"))
+        d.append((12, "Pan (Y)"))
+        return d
     }
-    // Choosing an output another physical axis already drives swaps the two,
-    // so the map stays a permutation.
+    private func axisChoices() -> [PopupChoice] {
+        destinations.map { PopupChoice(String($0.0), $0.1) } + [PopupChoice("-1", "None")]
+    }
     private func setAxisDestination(_ destination: Int, for axis: Int) {
         model.edit { p in
             if let j = p.axisMap.firstIndex(of: destination), j != axis {
