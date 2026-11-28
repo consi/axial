@@ -13,6 +13,7 @@ struct Profile: Codable, Equatable {
     var gain: [Double] = Array(repeating: 1, count: 6)
     var deadzone: [Double] = Array(repeating: 0, count: 6)
     var invert: [Bool] = Array(repeating: false, count: 6)
+    var axisMap: [Int] = [0, 1, 2, 3, 4, 5]
     var dominant = false
     var translation = true
     var rotation = true
@@ -25,6 +26,7 @@ struct Profile: Codable, Equatable {
         gain = try c.decodeIfPresent([Double].self, forKey: .gain) ?? gain
         deadzone = try c.decodeIfPresent([Double].self, forKey: .deadzone) ?? deadzone
         invert = try c.decodeIfPresent([Bool].self, forKey: .invert) ?? invert
+        axisMap = try c.decodeIfPresent([Int].self, forKey: .axisMap) ?? axisMap
         dominant = try c.decodeIfPresent(Bool.self, forKey: .dominant) ?? dominant
         translation = try c.decodeIfPresent(Bool.self, forKey: .translation) ?? translation
         rotation = try c.decodeIfPresent(Bool.self, forKey: .rotation) ?? rotation
@@ -32,8 +34,12 @@ struct Profile: Codable, Equatable {
         led = try c.decodeIfPresent(Bool.self, forKey: .led) ?? led
         buttons = try c.decodeIfPresent([ButtonAction].self, forKey: .buttons) ?? buttons
         buttons += Array(repeating: ButtonAction(), count: max(0, 32 - buttons.count))
-        guard gain.count == 6, deadzone.count == 6, invert.count == 6, buttons.count == 32 else {
+        guard gain.count == 6, deadzone.count == 6, invert.count == 6, axisMap.count == 6, buttons.count == 32 else {
             throw DecodingError.dataCorrupted(.init(codingPath: decoder.codingPath, debugDescription: "Invalid profile dimensions"))
+        }
+        var seen = Set<Int>()
+        for value in axisMap where value < 0 || value > 5 || !seen.insert(value).inserted {
+            throw DecodingError.dataCorrupted(.init(codingPath: decoder.codingPath, debugDescription: "Invalid axis map"))
         }
     }
 }
@@ -489,6 +495,21 @@ struct SettingsView: View {
                 }
             }
             }
+            GroupBox("Axis remapping") {
+                LazyVGrid(columns: Array(repeating: GridItem(.flexible()), count: 3), spacing: 6) {
+                    ForEach(0..<6, id: \.self) { i in
+                        HStack(spacing: 6) {
+                            Text(axes[i]).font(.headline).frame(width: 80, alignment: .leading)
+                            NativePopup(label: "Source for \(axes[i])",
+                                selection: String(model.profile.axisMap[i]),
+                                choices: axisChoices(for: i), height: 24
+                            ) { choice in setAxisSource(Int(choice)!, for: i) }
+                                .popupSurface()
+                        }
+                    }
+                }
+                .padding(4)
+            }
             HStack(spacing: 12) {
                 Button("Reset this profile") {model.edit {$0 = Profile()}}
                 Button("Calibrate…") {confirmCalibration = true}
@@ -503,6 +524,17 @@ struct SettingsView: View {
             Button("Cancel", role: .cancel) {}
         } message: {
             Text("Let go of the cap and do not touch it until the LED stops blinking. The controller's current position becomes its rest position.")
+        }
+    }
+    private func axisChoices(for index: Int) -> [PopupChoice] {
+        (0..<6).map { PopupChoice(String($0), axes[$0]) }
+    }
+    private func setAxisSource(_ source: Int, for index: Int) {
+        model.edit { p in
+            if let j = p.axisMap.firstIndex(of: source), j != index {
+                p.axisMap[j] = p.axisMap[index]
+            }
+            p.axisMap[index] = source
         }
     }
     var buttons: some View {

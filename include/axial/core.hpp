@@ -93,21 +93,25 @@ struct Settings {
     std::array<float,6> gain{1,1,1,1,1,1};
     std::array<float,6> deadzone{0,0,0,0,0,0};
     std::array<bool,6> invert{};
+    std::array<int,6> axisMap{0,1,2,3,4,5};
     bool dominant = false, translation = true, rotation = true, orbit = true;
 };
+// Gain, deadzone, invert and the translation/rotation gates apply to the
+// physical axis they describe; axisMap routes the adjusted value afterwards.
 inline Event filter(Event e, const Settings& s) noexcept {
-    float values[6]{};
-    int dominant = 0;
+    float adjusted[6]{};
     for (int i=0;i<6;++i) {
         float x=e.axes[i], d=s.deadzone[i];
         x=std::copysign(std::max(0.f,std::abs(x)-d),x)*s.gain[i];
         if (s.invert[i]) x=-x;
         if ((i<3 && !s.translation) || (i>=3 && !s.rotation)) x=0;
-        values[i]=x;
-        if (std::abs(x)>std::abs(values[dominant])) dominant=i;
+        adjusted[i]=x;
     }
+    int dominant = 0;
+    for (int i=1;i<6;++i)
+        if (std::abs(adjusted[s.axisMap[i]])>std::abs(adjusted[s.axisMap[dominant]])) dominant=i;
     for (int i=0;i<6;++i)
-        e.axes[i]=int16_t(std::clamp(s.dominant && i!=dominant ? 0.f : values[i],-32768.f,32767.f));
+        e.axes[i]=int16_t(std::clamp(s.dominant && i!=dominant ? 0.f : adjusted[s.axisMap[i]],-32768.f,32767.f));
     if (s.orbit) e.flags |= Flags::orbit; else e.flags &= ~Flags::orbit;
     return e;
 }

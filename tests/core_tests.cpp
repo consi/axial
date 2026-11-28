@@ -40,6 +40,14 @@ int main(int argc,char** argv){
     settings.dominant=true;f=sn::filter(e,settings);CHECK(f.axes[3]==100&&f.axes[2]==0);
     settings.rotation=false;f=sn::filter(e,settings);CHECK(f.axes[1]==-60&&f.axes[3]==0);
     settings.dominant=false;settings.gain.fill(20);e.axes.fill(-32768);f=sn::filter(e,settings);CHECK(f.axes[1]==-32768);
+    // Axis remapping: swap Roll (4) and Spin (5)
+    sn::Settings remap;e.axes={10,-30,40,100,20,-5};
+    remap.axisMap[4]=5;remap.axisMap[5]=4;
+    f=sn::filter(e,remap);CHECK(f.axes[4]==-5&&f.axes[5]==20);
+    // Adjustments apply to the physical axis, then the value routes on.
+    remap.gain[5]=2;f=sn::filter(e,remap);CHECK(f.axes[4]==-10);
+    remap.gain[5]=1;remap.deadzone[4]=15;f=sn::filter(e,remap);CHECK(f.axes[5]==5);
+    remap.deadzone[4]=0;remap.invert[4]=true;f=sn::filter(e,remap);CHECK(f.axes[5]==-20);
     CHECK(sn::deviceSpec(0x046d,0xc627));CHECK(!sn::deviceSpec(0x256f,0xc671));
     sn::KeyState keys;std::array<int,32> mappings;mappings.fill(-1);mappings[0]=12;mappings[1]=12;
     std::array<uint64_t,32> modifiers{};modifiers[0]=0x100000;
