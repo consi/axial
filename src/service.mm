@@ -413,8 +413,10 @@ std::unique_ptr<Configuration> parseConfig(NSDictionary* d) {
             std::array<bool,6> seen{};
             for(int i=0;i<6;++i){
                 if(!number(axisMap[i]))return nullptr;
-                int x=[axisMap[i] intValue];
-                if(x<0||x>5||seen[x])return nullptr;
+                double value=[axisMap[i] doubleValue];
+                if(value<0||value>5||std::floor(value)!=value)return nullptr;
+                int x=int(value); // output axis driven by physical axis i
+                if(seen[x])return nullptr;
                 seen[x]=true;
                 p.motion.axisMap[i]=x;
             }

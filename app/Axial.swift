@@ -13,6 +13,7 @@ struct Profile: Codable, Equatable {
     var gain: [Double] = Array(repeating: 1, count: 6)
     var deadzone: [Double] = Array(repeating: 0, count: 6)
     var invert: [Bool] = Array(repeating: false, count: 6)
+    // axisMap[i] = output axis driven by physical axis i (a permutation of 0-5).
     var axisMap: [Int] = [0, 1, 2, 3, 4, 5]
     var dominant = false
     var translation = true
@@ -500,10 +501,10 @@ struct SettingsView: View {
                     ForEach(0..<6, id: \.self) { i in
                         HStack(spacing: 6) {
                             Text(axes[i]).font(.headline).frame(width: 80, alignment: .leading)
-                            NativePopup(label: "Source for \(axes[i])",
+                            NativePopup(label: "Output for \(axes[i])",
                                 selection: String(model.profile.axisMap[i]),
-                                choices: axisChoices(for: i), height: 24
-                            ) { choice in setAxisSource(Int(choice)!, for: i) }
+                                choices: axisChoices, height: 24
+                            ) { choice in if let d = Int(choice) {setAxisDestination(d, for: i)} }
                                 .popupSurface()
                         }
                     }
@@ -526,15 +527,17 @@ struct SettingsView: View {
             Text("Let go of the cap and do not touch it until the LED stops blinking. The controller's current position becomes its rest position.")
         }
     }
-    private func axisChoices(for index: Int) -> [PopupChoice] {
+    private var axisChoices: [PopupChoice] {
         (0..<6).map { PopupChoice(String($0), axes[$0]) }
     }
-    private func setAxisSource(_ source: Int, for index: Int) {
+    // Choosing an output another physical axis already drives swaps the two,
+    // so the map stays a permutation.
+    private func setAxisDestination(_ destination: Int, for axis: Int) {
         model.edit { p in
-            if let j = p.axisMap.firstIndex(of: source), j != index {
-                p.axisMap[j] = p.axisMap[index]
+            if let j = p.axisMap.firstIndex(of: destination), j != axis {
+                p.axisMap[j] = p.axisMap[axis]
             }
-            p.axisMap[index] = source
+            p.axisMap[axis] = destination
         }
     }
     var buttons: some View {

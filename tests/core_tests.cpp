@@ -48,6 +48,12 @@ int main(int argc,char** argv){
     remap.gain[5]=2;f=sn::filter(e,remap);CHECK(f.axes[4]==-10);
     remap.gain[5]=1;remap.deadzone[4]=15;f=sn::filter(e,remap);CHECK(f.axes[5]==5);
     remap.deadzone[4]=0;remap.invert[4]=true;f=sn::filter(e,remap);CHECK(f.axes[5]==-20);
+    // axisMap[i] is the destination of physical axis i: a 3-cycle (which,
+    // unlike a swap, is not its own inverse) sends 0->1, 1->2, 2->0.
+    sn::Settings cycle;cycle.axisMap={1,2,0,3,4,5};e.axes={100,200,300,0,0,0};
+    f=sn::filter(e,cycle);CHECK(f.axes[0]==300&&f.axes[1]==100&&f.axes[2]==200);
+    // The dominant gate picks among routed outputs.
+    cycle.dominant=true;f=sn::filter(e,cycle);CHECK(f.axes[0]==300&&f.axes[1]==0&&f.axes[2]==0);
     CHECK(sn::deviceSpec(0x046d,0xc627));CHECK(!sn::deviceSpec(0x256f,0xc671));
     sn::KeyState keys;std::array<int,32> mappings;mappings.fill(-1);mappings[0]=12;mappings[1]=12;
     std::array<uint64_t,32> modifiers{};modifiers[0]=0x100000;

@@ -98,7 +98,7 @@ final class TestRenderer: NSObject, SCNSceneRendererDelegate {
         var values = SIMD8<Double>.zero
         for i in 0..<6 {let x = raw[i];values[i] = (x < 0 ? -1 : 1) * max(0, abs(x) - deadzone[i]) * gain[i]}
         var remapped = SIMD8<Double>.zero
-        for i in 0..<6 {remapped[i] = values[axisMap[i]]}
+        for i in 0..<6 {remapped[axisMap[i]] = values[i]}
         if dominant, let index = (0..<6).max(by: {abs(remapped[$0]) < abs(remapped[$1])}) {
             for i in 0..<6 where i != index {remapped[i] = 0}
         }
