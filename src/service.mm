@@ -407,6 +407,20 @@ std::unique_ptr<Configuration> parseConfig(NSDictionary* d) {
                 else p.motion.invert[i]=[a[i] boolValue];
             }
         }
+        NSArray* axisMap=v[@"axisMap"];
+        if(axisMap){
+            if(![axisMap isKindOfClass:NSArray.class]||axisMap.count!=6)return nullptr;
+            std::array<bool,6> seen{};
+            for(int i=0;i<6;++i){
+                if(!number(axisMap[i]))return nullptr;
+                double value=[axisMap[i] doubleValue];
+                if(value<0||value>5||std::floor(value)!=value)return nullptr;
+                int x=int(value); // output axis driven by physical axis i
+                if(seen[x])return nullptr;
+                seen[x]=true;
+                p.motion.axisMap[i]=x;
+            }
+        }
         for(NSString* field in @[@"dominant",@"translation",@"rotation",@"orbit",@"led"]){
             if(v[field]&&!boolean(v[field]))return nullptr;
         }
