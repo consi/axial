@@ -618,7 +618,7 @@ int main(int argc,char** argv) {@autoreleasepool {
         dispatch_source_set_event_handler(ownerExit,shutdown);dispatch_resume(ownerExit);
         if(getppid()!=owner)shutdown();
     }
-    fprintf(stderr,"Axial %s listening at %s\n",mockMode?"mock service":"USB service",socketPath().c_str());
+    fprintf(stderr,"Axial %s listening at %s\n",mockMode?"mock service":"HID service",socketPath().c_str());
     (void)observer;CFRunLoopRun();
     return 0;
 }}

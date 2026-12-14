@@ -26,7 +26,7 @@ struct ButtonEntry: Identifiable {
         self.id = id;self.time = time;self.device = device;self.button = button
         self.pressed = pressed;self.reset = reset
         let layout = DeviceCatalog.layouts[identity]
-        deviceName = layout?.name ?? (identity == 0 ? "Unknown controller" : String(format: "USB controller %04x:%04x", identity >> 16, identity & 0xffff))
+        deviceName = layout?.name ?? (identity == 0 ? "Unknown controller" : String(format: "Controller %04x:%04x", identity >> 16, identity & 0xffff))
         buttonName = layout?.buttonName(slot: button - 1) ?? "Unknown button (\(button))"
     }
     var csvRow: String {
