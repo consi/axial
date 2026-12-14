@@ -291,6 +291,9 @@ bool multiAxis(IOHIDDeviceRef d) {
         if([pair isKindOfClass:NSDictionary.class]&&[pair[@(kIOHIDDeviceUsagePageKey)] isEqual:@1]&&[pair[@(kIOHIDDeviceUsageKey)] isEqual:@8])return true;
     return false;
 }
+NSDictionary* matchingEntry(const DeviceSpec& device,NSString* transport) {
+    return @{@(kIOHIDVendorIDKey):@(device.vendor),@(kIOHIDProductIDKey):@(device.product),@(kIOHIDTransportKey):transport,@(kIOHIDDeviceUsagePageKey):@1,@(kIOHIDDeviceUsageKey):@8};
+}
 void added(void*,IOReturn result,void*,IOHIDDeviceRef d) {
     if(result!=kIOReturnSuccess){fprintf(stderr,"Cannot exclusively open device: 0x%x\n",result);return;}
     int vid=property(d,CFSTR(kIOHIDVendorIDKey)),pid=property(d,CFSTR(kIOHIDProductIDKey));
@@ -585,7 +588,11 @@ int main(int argc,char** argv) {@autoreleasepool {
     if(!mockMode){
         hid=IOHIDManagerCreate(kCFAllocatorDefault,kIOHIDOptionsTypeNone);
         NSMutableArray* matching=[NSMutableArray array];
-        for(const auto& device:sn::devices)[matching addObject:@{@(kIOHIDVendorIDKey):@(device.vendor),@(kIOHIDProductIDKey):@(device.product),@(kIOHIDTransportKey):@"USB",@(kIOHIDDeviceUsagePageKey):@1,@(kIOHIDDeviceUsageKey):@8}];
+        for(const auto& device:sn::devices){
+            [matching addObject:matchingEntry(device,@"USB")];
+            // The transport string macOS reports for Bluetooth LE HID devices.
+            if(bluetooth(device.vendor,device.product))[matching addObject:matchingEntry(device,@"Bluetooth Low Energy")];
+        }
         IOHIDManagerSetDeviceMatchingMultiple(hid,(__bridge CFArrayRef)matching);
         IOHIDManagerRegisterDeviceMatchingCallback(hid,added,nullptr);IOHIDManagerRegisterDeviceRemovalCallback(hid,removed,nullptr);
         IOHIDManagerRegisterInputReportCallback(hid,managerReport,nullptr);

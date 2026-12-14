@@ -80,6 +80,9 @@ inline constexpr DeviceSpec devices[]={
     {0x256f,0xc635,"SpaceMouse Compact",twoButtons},
     {0x256f,0xc636,"SpaceMouse Module",twoButtons},
     {0x256f,0xc638,"SpaceMouse Pro Wireless BT (USB)",proButtons},
+    // Bluetooth LE descriptor: report 1 six axes, report 3 two buttons,
+    // report 0x17 battery level.
+    {0x256f,0xc63a,"SpaceMouse Wireless BT",twoButtons},
     // Receiver descriptor: report 1 six axes, report 3 two buttons.
     {0x256f,0xc652,"SpaceMouse Wireless (Universal Receiver)",twoButtons}
 };
@@ -89,5 +92,10 @@ inline const DeviceSpec* deviceSpec(uint16_t vendor,uint16_t product) {
 }
 inline constexpr bool enterprise(uint16_t vendor,uint16_t product) {
     return vendor==0x256f&&product==0xc633;
+}
+// Models also matched over Bluetooth LE. The service seizes every device it
+// matches, so list a model only once its Bluetooth reports have been captured.
+inline constexpr bool bluetooth(uint16_t vendor,uint16_t product) {
+    return vendor==0x256f&&product==0xc63a;
 }
 }
