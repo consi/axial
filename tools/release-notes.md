@@ -3,6 +3,7 @@
 - Adds hardware zero calibration (#11): **Motion → Calibrate…** or `axialctl calibrate` rezeroes controllers that support it, as 3DxWare does, while the LED blinks for about four seconds.
 - Keeps web pages that do not answer `self:update`, such as driftlock.online, navigating instead of closing the session after two seconds (#12).
 - Honours `rowMajorOrder` in the web API and detects row-major `view.affine` matrices from clients that do not declare it.
+- Makes Chrome and other Chromium browsers trust the local web certificate (#14). After upgrading, Axial asks you to approve the certificate once more; restart the browser afterwards.
 
 ## Installation
 
