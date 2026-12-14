@@ -181,7 +181,7 @@ struct Session {
                 NSString* suffix=[NSString stringWithFormat:@"@%04x:%04x",device.vendor,device.product];
                 NSDictionary* profile=profiles[[bundle stringByAppendingString:suffix]]?:profiles[[@"*" stringByAppendingString:suffix]]?:profiles[bundle]?:profiles[@"*"];
                 NSArray* buttons=[profile isKindOfClass:NSDictionary.class]?profile[@"buttons"]:nil;
-                if([buttons isKindOfClass:NSArray.class])for(NSUInteger i=0;i<MIN(buttons.count,32);++i){id b=buttons[i];id command=[b isKindOfClass:NSDictionary.class]?b[@"command"]:nil;if([command isKindOfClass:NSString.class])device.commands[i]=[command UTF8String];}
+                if([buttons isKindOfClass:NSArray.class])for(NSUInteger i=0;i<MIN(buttons.count,(NSUInteger)32);++i){id b=buttons[i];id command=[b isKindOfClass:NSDictionary.class]?b[@"command"]:nil;if([command isKindOfClass:NSString.class])device.commands[i]=[command UTF8String];}
             }
             dispatch_async(self->queue,^{
                 if(self->closed)return;

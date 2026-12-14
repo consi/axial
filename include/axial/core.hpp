@@ -94,19 +94,35 @@ struct Decoder {
         return true;
     }
 };
+// Output destinations for Settings::axisMap. 0-5 are the 3D axes (Left/Right,
+// Near/Far, Up/Down, Tilt, Roll, Spin) delivered to compatibility-framework
+// clients; 6 and above are 2D outputs the service synthesizes for other apps.
+namespace Destination {
+constexpr int none = -1;
+constexpr int scrollX = 6, scrollY = 7;  // line-based mouse wheel
+constexpr int zoom = 8;                  // trackpad pinch gesture
+constexpr int arrowsX = 9, arrowsY = 10; // held arrow keys
+constexpr int panX = 11, panY = 12;      // pixel-precise two-finger pan
+constexpr int keyZoom = 13;              // repeated Cmd+= / Cmd+-
+constexpr int first2D = scrollX, last = keyZoom;
+constexpr bool valid(int d) noexcept {return d >= none && d <= last;}
+}
+constexpr int outputs2D = Destination::last - Destination::first2D + 1;
+using Outputs2D = std::array<float,outputs2D>; // indexed by destination - first2D
 struct Settings {
     std::array<float,6> gain{1,1,1,1,1,1};
     std::array<float,6> deadzone{0,0,0,0,0,0};
     std::array<bool,6> invert{};
-    // axisMap[i] is the output axis that physical axis i drives (0-5:
-    // Left/Right, Near/Far, Up/Down, Tilt, Roll, Spin). It is a permutation.
+    // axisMap[i] is the Destination physical axis i drives, or Destination::none.
+    // No two axes share a destination; any number may be none.
     std::array<int,6> axisMap{0,1,2,3,4,5};
     bool dominant = false, translation = true, rotation = true, orbit = true;
 };
 // Gain, deadzone, invert and the translation/rotation gates apply to the
 // physical axis they describe; axisMap then routes each adjusted value to its
-// output axis, and the dominant gate picks among the routed outputs.
-inline Event filter(Event e, const Settings& s) noexcept {
+// destination. The dominant gate picks among the routed 3D outputs only; 2D
+// outputs are written to out2d (when given) independently of it.
+inline Event filter(Event e, const Settings& s, Outputs2D* out2d = nullptr) noexcept {
     float adjusted[6]{};
     for (int i=0;i<6;++i) {
         float x=e.axes[i], d=s.deadzone[i];
@@ -116,7 +132,12 @@ inline Event filter(Event e, const Settings& s) noexcept {
         adjusted[i]=x;
     }
     float routed[6]{};
-    for (int i=0;i<6;++i) routed[s.axisMap[i]]=adjusted[i];
+    if (out2d) out2d->fill(0);
+    for (int i=0;i<6;++i) {
+        int d=s.axisMap[i];
+        if (d>=0 && d<6) routed[d]=adjusted[i];
+        else if (out2d && d>=Destination::first2D && d<=Destination::last) (*out2d)[d-Destination::first2D]=adjusted[i];
+    }
     int dominant = 0;
     for (int i=1;i<6;++i)
         if (std::abs(routed[i])>std::abs(routed[dominant])) dominant=i;
