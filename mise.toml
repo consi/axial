@@ -1,5 +1,5 @@
 [tools]
-cmake = "4.4.3"
+cmake = "4.5.1"
 ninja = "1.13.2"
 
 # These tasks delegate to CMake; target definitions and build logic live there.
