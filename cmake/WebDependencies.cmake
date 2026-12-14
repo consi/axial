@@ -3,8 +3,8 @@
 include(FetchContent)
 include(ExternalProject)
 FetchContent_Declare(axial_boost
-  URL https://archives.boost.io/release/1.90.0/source/boost_1_90_0.tar.bz2
-  URL_HASH SHA256=49551aff3b22cbc5c5a9ed3dbc92f0e23ea50a0f7325b0d198b705e8ee3fc305
+  URL https://archives.boost.io/release/1.92.0/source/boost_1_92_0.tar.bz2
+  URL_HASH SHA256=5c1d40cb8e19adbf740a4ec2da35b3e58f3f5804b1dce44deb53df72193cbc6c
   SOURCE_SUBDIR axial-unused)
 FetchContent_MakeAvailable(axial_boost)
 set(tls_root "${CMAKE_BINARY_DIR}/tls")
@@ -19,8 +19,8 @@ foreach(arch IN LISTS CMAKE_OSX_ARCHITECTURES)
   endif()
   set(prefix "${tls_root}/${arch}")
   ExternalProject_Add(axial_tls_${arch}
-    URL https://github.com/openssl/openssl/releases/download/openssl-3.5.8/openssl-3.5.8.tar.gz
-    URL_HASH SHA256=a8f84a39918ec6415ce765d9b429d313ba97b8143169c172e734b9514464f5b2
+    URL https://github.com/openssl/openssl/releases/download/openssl-3.5.10/openssl-3.5.10.tar.gz
+    URL_HASH SHA256=809c73022dfbda5dc7c6c6908cb838d59cbbace61c02f4e6b5cbf0b3c456ca03
     PREFIX "${prefix}"
     CONFIGURE_COMMAND ${CMAKE_COMMAND} -E env "CC=${CMAKE_C_COMPILER}" "MACOSX_DEPLOYMENT_TARGET=${CMAKE_OSX_DEPLOYMENT_TARGET}"
       /usr/bin/perl <SOURCE_DIR>/Configure ${tls_platform} no-shared no-tests no-module

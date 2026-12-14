@@ -202,7 +202,7 @@ The original `v0.1.1` tag used the old workflow and declared CMake version 0.1.0
 Rerunning that tag does not pick up the tag-derived version fix. Publish a new,
 unused tag containing the fix; existing tags and published assets stay unchanged.
 
-Web compatibility uses hash-pinned Boost 1.90.0 and OpenSSL 3.5.8 LTS. CMake builds
+Web compatibility uses hash-pinned Boost 1.92.0 and OpenSSL 3.5.10 LTS. CMake builds
 static TLS libraries and a bundled certificate utility for each target architecture.
 No Homebrew OpenSSL paths are embedded. Keep the pins/checksums and bundled notices
 current. Web tests use temporary credentials and an ephemeral loopback port,
