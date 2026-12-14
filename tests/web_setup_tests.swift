@@ -1,4 +1,5 @@
 import Foundation
+import Security
 
 actor FakeWebSetup: WebSetupOperating {
     var snapshot = WebSetupSnapshot(credentialsReady: false, loopbackReady: false)
@@ -60,6 +61,17 @@ actor FakeWebSetup: WebSetupOperating {
         precondition(!subject.ready && subject.message.contains("renewal"))
         await subject.setUp {retries += 1}
         let renewed = await operations.counts();precondition(subject.ready && renewed.2 == 2)
-        print("PASS: app-managed setup, cancellation/retry, permission idempotence, alias repair and renewal checks")
+        // Trust settings as Chromium reads them (#14).
+        let ssl = SecPolicyCreateSSL(true, nil), root = SecTrustSettingsResult.trustRoot.rawValue
+        let policy = kSecTrustSettingsPolicy as String, name = kSecTrustSettingsPolicyString as String, result = kSecTrustSettingsResult as String
+        let legacy: [String: Any] = [policy: ssl, name: "127.51.68.120", result: root]
+        precondition(!NativeWebSetup.anchorsTLS([legacy]), "A policy string hides the root from Chromium; 0.2.4 installs must be re-approved")
+        precondition(NativeWebSetup.anchorsTLS([[policy: ssl, result: root]]) && NativeWebSetup.anchorsTLS([[policy: ssl]]))
+        precondition(NativeWebSetup.anchorsTLS([]) && NativeWebSetup.anchorsTLS([legacy, [policy: ssl, result: root]]))
+        precondition(!NativeWebSetup.anchorsTLS([[policy: SecPolicyCreateBasicX509(), result: root]]))
+        precondition(!NativeWebSetup.anchorsTLS([[kSecTrustSettingsApplication as String: "app", result: root]]))
+        precondition(!NativeWebSetup.anchorsTLS([[policy: ssl, result: SecTrustSettingsResult.deny.rawValue], [policy: ssl, result: root]]))
+        precondition(NativeWebSetup.anchorsTLS([[policy: ssl, result: SecTrustSettingsResult.unspecified.rawValue], [result: SecTrustSettingsResult.trustAsRoot.rawValue]]))
+        print("PASS: app-managed setup, cancellation/retry, permission idempotence, alias repair, renewal checks and browser-visible trust settings")
     }
 }

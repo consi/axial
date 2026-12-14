@@ -78,8 +78,37 @@ struct NativeWebSetup: WebSetupOperating {
               let trust else {return false}
         SecTrustSetNetworkFetchAllowed(trust, false)
         // Do not override anchors or ignore verification failures. This checks
-        // the same OS trust that web clients use, not merely our own CA file.
-        return SecTrustEvaluateWithError(trust, nil)
+        // the OS trust that Safari and other system-verifier clients use.
+        guard SecTrustEvaluateWithError(trust, nil) else {return false}
+        // Chromium builds chains itself and reads the trust settings directly,
+        // so the OS verdict alone does not cover it (#14).
+        var settings: CFArray?
+        guard SecTrustSettingsCopyTrustSettings(root, .admin, &settings) == errSecSuccess,
+              let entries = settings as? [[String: Any]] else {return false}
+        return anchorsTLS(entries)
+    }
+    // Mirrors Chromium's reading of a self-signed root's trust settings
+    // (net/cert/internal/trust_store_mac.cc): entries are taken in order,
+    // any entry scoped to an application, a policy string or a policy other
+    // than SSL is skipped, and the first remaining entry decides. Installs up
+    // to 0.2.4 stored a policy string, which leaves the root unanchored there.
+    static func anchorsTLS(_ settings: [[String: Any]]) -> Bool {
+        if settings.isEmpty {return true} // no constraints: trusted for everything
+        for entry in settings {
+            if entry[kSecTrustSettingsApplication as String] != nil || entry[kSecTrustSettingsPolicyString as String] != nil {continue}
+            if let policy = entry[kSecTrustSettingsPolicy as String] {
+                guard CFGetTypeID(policy as CFTypeRef) == SecPolicyGetTypeID(),
+                      let properties = SecPolicyCopyProperties(policy as! SecPolicy) as? [String: Any],
+                      properties[kSecPolicyOid as String] as? String == kSecPolicyAppleSSL as String else {continue}
+            }
+            let result = (entry[kSecTrustSettingsResult as String] as? NSNumber)?.uint32Value ?? SecTrustSettingsResult.trustRoot.rawValue
+            switch SecTrustSettingsResult(rawValue: result) {
+            case .trustRoot, .trustAsRoot: return true
+            case .unspecified: continue
+            default: return false
+            }
+        }
+        return false
     }
     func trusted() async -> Bool {await Task.detached {Self.evaluateTrust()}.value}
     func authorizeTrust() async throws {
@@ -87,7 +116,8 @@ struct NativeWebSetup: WebSetupOperating {
             let root = try Self.certificate("root.crt")
             // Acquire the existing system right from the GUI app's session.
             // Never change authorizationdb or allow a headless installer to
-            // bypass this approval. The certificate is limited to loopback TLS.
+            // bypass this approval. The root's private key is discarded when
+            // the credentials are generated, so it can sign nothing else.
             var authorization: AuthorizationRef?
             let status = "com.apple.trust-settings.admin".withCString { name in
                 var item = AuthorizationItem(name: name, valueLength: 0, value: nil, flags: 0)
@@ -101,10 +131,11 @@ struct NativeWebSetup: WebSetupOperating {
             guard status == errAuthorizationSuccess else {
                 throw WebSetupFailure.failed("Certificate approval needs an active macOS login session. Retry from Axial's settings window.")
             }
+            // No kSecTrustSettingsPolicyString: Chromium ignores any entry
+            // that carries one. Writing replaces the entry older versions stored.
             let constraints: [String: Any] = [
-                kSecTrustSettingsPolicy: SecPolicyCreateSSL(true, nil),
-                kSecTrustSettingsPolicyString: "127.51.68.120",
-                kSecTrustSettingsResult: SecTrustSettingsResult.trustRoot.rawValue
+                kSecTrustSettingsPolicy as String: SecPolicyCreateSSL(true, nil),
+                kSecTrustSettingsResult as String: SecTrustSettingsResult.trustRoot.rawValue
             ]
             let result = SecTrustSettingsSetTrustSettings(root, .admin, constraints as CFDictionary)
             if result == errSecUserCanceled {throw WebSetupFailure.cancelled}
