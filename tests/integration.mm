@@ -107,9 +107,11 @@ int main(int argc,char** argv){try {@autoreleasepool {
     CHECK(sn::request(config).find("\"ok\":true")!=std::string::npos);
     e.kind=sn::Kind::motion;e.received=sn::now();CHECK(sn::writeAll(inject,&e,sizeof(e)));CHECK(waitFor([]{return lastX==700;}));
     CHECK(sn::request(R"({"op":"setConfig","config":{"version":1,"profiles":{"*":{"gain":[-1,1,1,1,1,1]}}}})").find("error")!=std::string::npos);
-    for(const char* invalid:{R"({"buttons":[{"keyCode":{}}]})",R"({"buttons":[{"keyCode":1.5}]})",R"({"buttons":[{"modifiers":-1}]})",R"({"buttons":[{"command":42}]})",R"({"dominant":1})"}){
+    for(const char* invalid:{R"({"buttons":[{"keyCode":{}}]})",R"({"buttons":[{"keyCode":1.5}]})",R"({"buttons":[{"modifiers":-1}]})",R"({"buttons":[{"command":42}]})",R"({"dominant":1})",
+        R"({"axisMap":[0,0,1,2,3,4]})",R"({"axisMap":[0,1,2,3,4,6]})",R"({"axisMap":[0,1,2]})",R"({"axisMap":[0,1,2,3,4,4.5]})"}){
         CHECK(sn::request(std::string("{\"op\":\"setConfig\",\"config\":{\"version\":1,\"profiles\":{\"*\":")+invalid+"}}}").find("error")!=std::string::npos);
     }
+    CHECK(sn::request(R"({"op":"setConfig","config":{"version":1,"profiles":{"*":{"axisMap":[1,2,0,3,4,5]}}}})").find("\"ok\":true")!=std::string::npos);
     CHECK(sn::request(R"({"op":"setConfig","config":{"version":1,"profiles":{"*":{"buttons":[{"action":"dominant"}]}}}})").find("\"ok\":true")!=std::string::npos);
     e.kind=sn::Kind::buttons;e.buttons=0;CHECK(sn::writeAll(inject,&e,sizeof(e)));e.buttons=1;CHECK(sn::writeAll(inject,&e,sizeof(e)));
     e.kind=sn::Kind::motion;e.axes={100,20,0,0,0,0};CHECK(sn::writeAll(inject,&e,sizeof(e)));CHECK(waitFor([]{return lastX==100;}));CHECK(lastY==0);
