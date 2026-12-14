@@ -271,7 +271,7 @@ void hidReport(void* context,IOReturn result,void*,IOHIDReportType,uint32_t repo
     std::span<const uint8_t> report(bytes,size_t(length));
     if(bytes[0]!=reportID){corrected[0]=uint8_t(reportID);memcpy(corrected.data()+1,bytes,size_t(length));report={corrected.data(),size_t(length+1)};}
     if(h.decoder.decode(report,begin,e)){e.decoded=now();route(e);}
-    else ++rejected;
+    else if(!batteryReport(report))++rejected;
 }
 void managerReport(void*,IOReturn result,void* sender,IOHIDReportType type,uint32_t reportID,uint8_t* bytes,CFIndex length) {
     for(auto& h:hidDevices)if(h.device==sender){hidReport(&h,result,sender,type,reportID,bytes,length);return;}

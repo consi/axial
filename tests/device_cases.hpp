@@ -40,6 +40,10 @@ static void deviceCases(const char* fixturePath) {
         const uint8_t motion[]={1,0x04,0x01,0x35,0x00,0x29,0x00,0x00,0x00,0xf5,0xff,0x00,0x00};
         CHECK(wireless.decode(motion,1,event)&&event.axes[0]==260&&event.axes[1]==53&&event.axes[2]==41&&event.axes[4]==-11);
         const uint8_t left[]={3,1,0};CHECK(wireless.decode(left,2,event)&&event.buttons==1);
+        // Its battery report (56%) is recognized, and leaves the input state alone.
+        const uint8_t battery[]={0x17,0x38,0x00};
+        CHECK(sn::batteryReport(battery)&&!wireless.decode(battery,3,event)&&wireless.state.buttons==1);
+        CHECK(!sn::batteryReport(motion)&&!sn::batteryReport(left));
         // Only this model is matched over Bluetooth; the Pro and the receiver are not.
         CHECK(sn::bluetooth(0x256f,0xc63a)&&!sn::bluetooth(0x256f,0xc638)&&!sn::bluetooth(0x256f,0xc652));
     }
