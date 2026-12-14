@@ -24,6 +24,6 @@ Uninstall the 3Dconnexion driver first. Quit Axial and CAD applications before u
 
 Binaries are ad-hoc signed; the installer is not Developer ID signed or notarized. macOS may require approval in Privacy & Security. No system-wide Gatekeeper bypass is required or recommended.
 
-CI builds on macOS 15 and 26 (ARM and Intel), and macOS 27 (ARM preview). The canonical package is also tested on macOS 14 ARM. macOS 13 and native Intel macOS 14/27 are not runtime-tested. Hardware HID and CAD application testing remains manual.
+CI builds on macOS 15 and 26 (ARM and Intel), and macOS 27 (ARM preview). macOS 13 and 14 and native Intel macOS 27 are not runtime-tested; GitHub no longer provides macOS 14 runners. Hardware HID and CAD application testing remains manual.
 
 Verify the downloaded installer with `shasum -a 256 -c SHA256SUMS`.
