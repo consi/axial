@@ -37,6 +37,11 @@ inline int16_t le16(const uint8_t* p) {
     uint16_t u = uint16_t(p[0]) | (uint16_t(p[1]) << 8);
     return static_cast<int16_t>(u);
 }
+// Report 0x17 carries the battery level (a percentage, then a status bit).
+// Wireless models send it unprompted; it is device status, not input.
+inline bool batteryReport(std::span<const uint8_t> bytes) noexcept {
+    return bytes.size() == 3 && bytes[0] == 0x17;
+}
 struct Decoder {
     Event state;
     bool enterpriseArraySeen=false;

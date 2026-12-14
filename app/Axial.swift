@@ -370,7 +370,7 @@ struct AppCommand: Codable, Identifiable {var id: String; var label: String}
         appNames[id] = name
         if parts.count == 2 {
             let device = status?.devices.first(where: {String(format: "%04x:%04x", $0.vendor, $0.product) == parts[1]})
-            name += " — " + (device?.name ?? "USB controller")
+            name += " — " + (device?.name ?? "Controller")
         }
         return name
     }
@@ -435,13 +435,13 @@ struct SettingsView: View {
                 Divider()
                 if let device = model.device {
                     Label(device.displayName, systemImage: "cable.connector").font(.headline)
-                    Label("USB connected", systemImage: "checkmark.circle.fill").foregroundStyle(Color.green)
+                    Label("Connected", systemImage: "checkmark.circle.fill").foregroundStyle(Color.green)
                     if (model.status?.devices.count ?? 0) > 1 {
                         NativePopup(label: "Device", selection: String(model.device?.id ?? 0),
                             choices: (model.status?.devices ?? []).map {PopupChoice(String($0.id), $0.displayName)}, height: 30) {model.recording = nil;model.selectedDevice = Int($0)}
                             .frame(maxWidth: .infinity).sidebarSurface()
                     }
-                } else {Text("Connect a supported USB controller.").foregroundStyle(.secondary)}
+                } else {Text("Connect a supported controller.").foregroundStyle(.secondary)}
                 Spacer()
             }.padding(18).frame(minWidth: 230, idealWidth: 240, maxWidth: 280, maxHeight: .infinity, alignment: .topLeading)
 

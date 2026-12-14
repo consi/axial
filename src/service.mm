@@ -271,7 +271,7 @@ void hidReport(void* context,IOReturn result,void*,IOHIDReportType,uint32_t repo
     std::span<const uint8_t> report(bytes,size_t(length));
     if(bytes[0]!=reportID){corrected[0]=uint8_t(reportID);memcpy(corrected.data()+1,bytes,size_t(length));report={corrected.data(),size_t(length+1)};}
     if(h.decoder.decode(report,begin,e)){e.decoded=now();route(e);}
-    else ++rejected;
+    else if(!batteryReport(report))++rejected;
 }
 void managerReport(void*,IOReturn result,void* sender,IOHIDReportType type,uint32_t reportID,uint8_t* bytes,CFIndex length) {
     for(auto& h:hidDevices)if(h.device==sender){hidReport(&h,result,sender,type,reportID,bytes,length);return;}
@@ -290,6 +290,9 @@ bool multiAxis(IOHIDDeviceRef d) {
     for(NSDictionary* pair in (__bridge NSArray*)pairs)
         if([pair isKindOfClass:NSDictionary.class]&&[pair[@(kIOHIDDeviceUsagePageKey)] isEqual:@1]&&[pair[@(kIOHIDDeviceUsageKey)] isEqual:@8])return true;
     return false;
+}
+NSDictionary* matchingEntry(const DeviceSpec& device,NSString* transport) {
+    return @{@(kIOHIDVendorIDKey):@(device.vendor),@(kIOHIDProductIDKey):@(device.product),@(kIOHIDTransportKey):transport,@(kIOHIDDeviceUsagePageKey):@1,@(kIOHIDDeviceUsageKey):@8};
 }
 void added(void*,IOReturn result,void*,IOHIDDeviceRef d) {
     if(result!=kIOReturnSuccess){fprintf(stderr,"Cannot exclusively open device: 0x%x\n",result);return;}
@@ -585,7 +588,11 @@ int main(int argc,char** argv) {@autoreleasepool {
     if(!mockMode){
         hid=IOHIDManagerCreate(kCFAllocatorDefault,kIOHIDOptionsTypeNone);
         NSMutableArray* matching=[NSMutableArray array];
-        for(const auto& device:sn::devices)[matching addObject:@{@(kIOHIDVendorIDKey):@(device.vendor),@(kIOHIDProductIDKey):@(device.product),@(kIOHIDTransportKey):@"USB",@(kIOHIDDeviceUsagePageKey):@1,@(kIOHIDDeviceUsageKey):@8}];
+        for(const auto& device:sn::devices){
+            [matching addObject:matchingEntry(device,@"USB")];
+            // The transport string macOS reports for Bluetooth LE HID devices.
+            if(bluetooth(device.vendor,device.product))[matching addObject:matchingEntry(device,@"Bluetooth Low Energy")];
+        }
         IOHIDManagerSetDeviceMatchingMultiple(hid,(__bridge CFArrayRef)matching);
         IOHIDManagerRegisterDeviceMatchingCallback(hid,added,nullptr);IOHIDManagerRegisterDeviceRemovalCallback(hid,removed,nullptr);
         IOHIDManagerRegisterInputReportCallback(hid,managerReport,nullptr);
@@ -611,7 +618,7 @@ int main(int argc,char** argv) {@autoreleasepool {
         dispatch_source_set_event_handler(ownerExit,shutdown);dispatch_resume(ownerExit);
         if(getppid()!=owner)shutdown();
     }
-    fprintf(stderr,"Axial %s listening at %s\n",mockMode?"mock service":"USB service",socketPath().c_str());
+    fprintf(stderr,"Axial %s listening at %s\n",mockMode?"mock service":"HID service",socketPath().c_str());
     (void)observer;CFRunLoopRun();
     return 0;
 }}

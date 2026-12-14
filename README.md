@@ -131,8 +131,8 @@ To uninstall, disable **Start at login**, quit Axial, then run
 ## Supported devices
 
 Axial recognizes these USB device identities, including the SpaceMouse Wireless
-through its Universal Receiver. Bluetooth connections are not supported. Counts
-refer to physical HID controls exposed in Buttons.
+through its Universal Receiver. Bluetooth is supported for the SpaceMouse
+Wireless BT only. Counts refer to physical HID controls exposed in Buttons.
 
 | Device | USB vendor:product | Buttons |
 | --- | --- | ---: |
@@ -150,6 +150,7 @@ refer to physical HID controls exposed in Buttons.
 | SpaceMouse Compact | `256f:c635` | 2 |
 | SpaceMouse Module | `256f:c636` | 2 inputs |
 | SpaceMouse Pro Wireless BT (USB) | `256f:c638` | 15 |
+| SpaceMouse Wireless BT (USB or Bluetooth) | `256f:c63a` | 2 |
 | SpaceMouse Wireless (Universal Receiver) | `256f:c652` | 2 |
 
 ¹ SpacePilot Pro shares physical keys between primary and alternate codes; LCD
