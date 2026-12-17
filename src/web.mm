@@ -348,8 +348,10 @@ struct WebServer::Impl::Session:std::enable_shared_from_this<Session> {
         remote(c,"self:update",json::array{"transaction",1},{});
         remote(c,"self:update",json::array{"view.affine",std::move(matrix)},{});
         if(!perspective&&hasExtents)remote(c,"self:update",json::array{"view.extents",extents},{});
-        std::weak_ptr<Session> weak=shared_from_this();auto generation=c->generation;
-        remote(c,"self:update",json::array{"transaction",0},[weak,c,generation](bool,json::value){if(auto self=weak.lock();self&&c->generation==generation)c->busy=false;});
+        // The transaction end is not awaited either: a client that never answers
+        // it would hold every frame until the callback deadline. The next
+        // frame's self:read round trip still paces navigation to the client.
+        remote(c,"self:update",json::array{"transaction",0},{});c->busy=false;
         if(!c->lastInput)stop(c);
     }
 };

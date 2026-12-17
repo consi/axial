@@ -109,6 +109,12 @@ constexpr bool valid(int d) noexcept {return d >= none && d <= last;}
 }
 constexpr int outputs2D = Destination::last - Destination::first2D + 1;
 using Outputs2D = std::array<float,outputs2D>; // indexed by destination - first2D
+// 2D output has one owner at a time, because its timing, remainders, gestures
+// and held keys are one shared state. A report from another device is ignored
+// while the owner is still reporting (its last report is at most maxGap old).
+constexpr bool yields2D(uint32_t owner, uint32_t device, uint64_t last, uint64_t now, uint64_t maxGap) noexcept {
+    return owner && owner != device && last && now - last <= maxGap;
+}
 struct Settings {
     std::array<float,6> gain{1,1,1,1,1,1};
     std::array<float,6> deadzone{0,0,0,0,0,0};

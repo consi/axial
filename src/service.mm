@@ -163,14 +163,14 @@ void postKey(int key,bool down,uint64_t modifiers){
 //
 // Rates are per second and integrated over the measured report interval, so
 // speed does not depend on the device's report rate; fractional remainders
-// carry over between reports, so slow deflections still move. The defaults
-// reproduce the original per-report tuning at the 8 ms (125 Hz) cadence of
-// the SpaceExplorer capture in tests/fixtures. Values are post-gain axis units.
+// carry over between reports, so slow deflections still move. Wheel and pan
+// defaults are set at full deflection: about ten wheel notches and one screen
+// height per second; per-axis gain scales them. Values are post-gain axis units.
 constexpr double nominalReportSeconds=.008;          // interval assumed after a pause
 constexpr uint64_t maxReportGapNs=50'000'000;        // a longer gap is a pause, not motion
 constexpr double fullDeflection=350;                 // typical full-scale axis reading at gain 1
-constexpr double wheelLinesPerSecond=.05/nominalReportSeconds;  // per axis unit
-constexpr double panPixelsPerSecond=.25/nominalReportSeconds;   // per axis unit
+constexpr double wheelLinesPerSecond=30/fullDeflection;   // per axis unit
+constexpr double panPixelsPerSecond=1500/fullDeflection;  // per axis unit
 constexpr double zoomPerSecond=1.5/fullDeflection;   // magnification per second per axis unit
 constexpr double keyZoomStepsPerSecond=8/fullDeflection; // Cmd+=/Cmd+- presses per second per axis unit
 constexpr float keyThreshold=16;                     // deflection that holds an arrow / starts key zoom
@@ -337,6 +337,12 @@ void post2D(uint32_t device,const Outputs2D& v){
     namespace D=Destination;
     auto at=[&](int d){return v[size_t(d-D::first2D)];};
     uint64_t t=now();
+    if(output2DDevice!=device){
+        if(yields2D(output2DDevice,device,last2DNs,t,maxReportGapNs))return;
+        // An idle device does not take over; a moving one starts from a clean state.
+        if(std::all_of(v.begin(),v.end(),[](float x){return x==0;}))return;
+        if(output2DDevice)stop2D();
+    }
     double seconds=output2DDevice==device&&last2DNs&&t>last2DNs&&t-last2DNs<=maxReportGapNs?(t-last2DNs)*1e-9:nominalReportSeconds;
     output2DDevice=device;last2DNs=t;
     float sx=at(D::scrollX),sy=at(D::scrollY);
@@ -443,11 +449,14 @@ void route(const Event& raw) {
             enqueue(p,e);
     }
     // 2D output follows the device driving it. Other devices' reports do not
-    // interrupt it; removal, focus resets and loss of eligibility end it.
+    // interrupt it (post2D ignores them while the owner is still reporting);
+    // removal, focus resets and loss of eligibility end it.
     if(raw.kind==Kind::motion){
         bool wants2D=std::any_of(selected->motion.axisMap.begin(),selected->motion.axisMap.end(),[](int d){return d>=Destination::first2D;});
-        auto frameworkClient=[]{ // a framework client owns the input when it is in front
-            for(auto& p:peers)if(p.fd>=0&&p.registered&&p.foreground)return true;
+        // A framework client owns the input when it is in front. Monitors only
+        // observe and replay peers only inject, so neither pauses 2D output.
+        auto frameworkClient=[]{
+            for(auto& p:peers)if(p.fd>=0&&p.registered&&!p.observe&&!p.injecting&&p.foreground)return true;
             return false;
         };
         if(wants2D&&!mockMode&&!frameworkClient()&&accessibilityTrusted())post2D(raw.device,out2d);

@@ -78,6 +78,12 @@ int main(int argc,char** argv){
     // 2D outputs are independent of the dominant gate and 3D mapping.
     sn::Settings gated;gated.dominant=true;gated.axisMap[5]=D::scrollX;
     f=sn::filter(e,gated,&out2d);CHECK(out2d[slot(D::scrollX)]==-5&&f.axes[3]==100&&f.axes[2]==0);
+    // 2D output: another device's report yields while the owner is still
+    // reporting; the owner itself, a free output and a silent owner do not block.
+    constexpr uint64_t gap=50'000'000;
+    CHECK(sn::yields2D(1,2,1000,1000+gap,gap));
+    CHECK(!sn::yields2D(1,2,1000,1001+gap,gap));
+    CHECK(!sn::yields2D(1,1,1000,1001,gap)&&!sn::yields2D(0,2,0,1001,gap)&&!sn::yields2D(1,2,0,1001,gap));
     CHECK(D::valid(-1)&&D::valid(13)&&!D::valid(-2)&&!D::valid(14));
     CHECK(sn::deviceSpec(0x046d,0xc627));CHECK(!sn::deviceSpec(0x256f,0xc671));
     sn::KeyState keys;std::array<int,32> mappings;mappings.fill(-1);mappings[0]=12;mappings[1]=12;
