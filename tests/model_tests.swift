@@ -87,6 +87,26 @@ actor ResponsiveControl: ServiceRequesting {
         selection.recording = 0;selection.acceptStatus(Data());precondition(selection.recording == nil)
         selection.shutdown()
         print("PASS: model-specific names/counts, sparse profile slots, named CSV edges and device-change recording cancellation")
+        // The shortcut recorder assigns a modifier pressed and released on its own,
+        // distinguishes left and right keys, and still records a key with modifiers.
+        var recorded: [(Int, UInt64, String)] = []
+        let capture = KeyRecorder.CaptureView();capture.record = {recorded.append(($0, $1, $2))}
+        func flagsChanged(_ code: UInt16, _ flags: NSEvent.ModifierFlags) -> NSEvent {
+            NSEvent.keyEvent(with: .flagsChanged, location: .zero, modifierFlags: flags, timestamp: 0, windowNumber: 0, context: nil, characters: "", charactersIgnoringModifiers: "", isARepeat: false, keyCode: code)!
+        }
+        capture.flagsChanged(with: flagsChanged(58, .option));capture.flagsChanged(with: flagsChanged(58, []))
+        precondition(recorded.count == 1 && recorded[0].0 == 58 && recorded[0].1 == UInt64(NSEvent.ModifierFlags.option.rawValue) && recorded[0].2 == "⌥ Option")
+        capture.flagsChanged(with: flagsChanged(61, .option));capture.flagsChanged(with: flagsChanged(61, []))
+        precondition(recorded.count == 2 && recorded[1].0 == 61 && recorded[1].2 == "⌥ Right Option")
+        capture.flagsChanged(with: flagsChanged(55, .command))
+        capture.keyDown(with: NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: .command, timestamp: 0, windowNumber: 0, context: nil, characters: "z", charactersIgnoringModifiers: "z", isARepeat: false, keyCode: 6)!)
+        capture.flagsChanged(with: flagsChanged(55, []))
+        precondition(recorded.count == 3 && recorded[2].0 == 6 && recorded[2].1 == UInt64(NSEvent.ModifierFlags.command.rawValue) && recorded[2].2 == "⌘Z")
+        // Two modifiers held together are not a single assignment.
+        capture.flagsChanged(with: flagsChanged(56, .shift));capture.flagsChanged(with: flagsChanged(59, [.shift, .control]))
+        capture.flagsChanged(with: flagsChanged(59, .shift));capture.flagsChanged(with: flagsChanged(56, []))
+        precondition(recorded.count == 3)
+        print("PASS: shortcut recorder assigns bare modifiers on release and keeps recording shortcuts")
         // An old config read must not overwrite an edit made while it was pending.
         let control = MockControl()
         let model = Model(live: false, client: control)

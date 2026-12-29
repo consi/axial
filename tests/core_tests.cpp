@@ -97,6 +97,24 @@ int main(int argc,char** argv){
     keys.update(1,0,mappings,modifiers,post);CHECK(keyCount==4&&!keyEvents[3].down);
     keys.update(1,1,mappings,modifiers,post);mappings[0]=13;keys.update(1,0,mappings,modifiers,post);CHECK(keyEvents[5].code==12&&!keyEvents[5].down); // release original mapping
     keys.update(1,1,mappings,modifiers,post);keys.release(0,post);CHECK(keyCount==8&&!keyEvents[7].down);keys.release(0,post);CHECK(keyCount==8);
+    // Modifier assignments: aggregate flags carry the device-independent and left/right bits.
+    sn::ModifierState held;
+    CHECK(sn::ModifierState::mask(58)==0x80020&&sn::ModifierState::mask(61)==0x80040&&sn::ModifierState::mask(12)==0&&sn::ModifierState::mask(-1)==0);
+    CHECK(held.flags()==0);
+    held.update(58,true);CHECK(held.flags()==0x80020);
+    held.update(59,true);CHECK(held.flags()==0xc0021);
+    held.update(58,false);CHECK(held.flags()==0x40001);
+    held.update(58,false);CHECK(held.flags()==0x40001); // redundant release
+    held.update(56,true);held.update(60,true);held.update(56,false);CHECK(held.flags()==0x60005); // right shift outlives left shift
+    held.update(12,true);CHECK(held.flags()==0x60005); // ordinary keys never contribute
+    held.update(60,false);held.update(59,false);CHECK(held.flags()==0);
+    // Overlapping buttons and devices mapped to the same modifier press it once and release it last.
+    mappings.fill(-1);mappings[0]=58;mappings[1]=58;keyCount=0;
+    auto modifierPost=[&](int code,bool down,uint64_t){held.update(code,down);post(code,down,held.flags());};
+    keys.update(1,3,mappings,modifiers,modifierPost);keys.update(2,1,mappings,modifiers,modifierPost);
+    CHECK(keyCount==1&&keyEvents[0].down&&keyEvents[0].modifiers==0x80020&&held.flags()==0x80020);
+    keys.update(1,0,mappings,modifiers,modifierPost);CHECK(keyCount==1&&held.flags()==0x80020); // the second device still holds it
+    keys.release(0,modifierPost);CHECK(keyCount==2&&!keyEvents[1].down&&keyEvents[1].modifiers==0&&held.flags()==0);
     sn::EventQueue<4> q;e.kind=sn::Kind::motion;e.axes.fill(1);e.device=1;
     CHECK(q.push(e));e.sequence=2;CHECK(q.push(e));CHECK(q.size()==1&&q.front().sequence==2);
     e.kind=sn::Kind::buttons;CHECK(q.push(e));e.kind=sn::Kind::motion;CHECK(q.push(e));e.axes={};CHECK(q.push(e));CHECK(q.size()==4);
