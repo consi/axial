@@ -400,8 +400,23 @@ struct KeyRecorder: NSViewRepresentable {
     func updateNSView(_ view: CaptureView, context: Context) {view.record = record}
     final class CaptureView: NSView {
         var record: ((Int, UInt64, String) -> Void)?
+        static let modifiers: [Int: (flag: NSEvent.ModifierFlags, label: String)] = [
+            56: (.shift, "⇧ Shift"), 60: (.shift, "⇧ Right Shift"), 59: (.control, "⌃ Control"), 62: (.control, "⌃ Right Control"),
+            58: (.option, "⌥ Option"), 61: (.option, "⌥ Right Option"), 55: (.command, "⌘ Command"), 54: (.command, "⌘ Right Command")
+        ]
+        private var pendingModifier: Int?
         override var acceptsFirstResponder: Bool {true}
+        // A modifier pressed and released on its own is assigned as a held modifier.
+        override func flagsChanged(with event: NSEvent) {
+            let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
+            let code = Int(event.keyCode)
+            guard let modifier = CaptureView.modifiers[code] else {pendingModifier = nil;return}
+            if flags == modifier.flag {pendingModifier = code}
+            else if flags.isEmpty, pendingModifier == code {pendingModifier = nil;record?(code, UInt64(modifier.flag.rawValue), modifier.label)}
+            else {pendingModifier = nil}
+        }
         override func keyDown(with event: NSEvent) {
+            pendingModifier = nil
             let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
             let prefix = (flags.contains(.control) ? "⌃" : "") + (flags.contains(.option) ? "⌥" : "") + (flags.contains(.shift) ? "⇧" : "") + (flags.contains(.command) ? "⌘" : "")
             let key = event.keyCode == 49 ? "Space" : (event.charactersIgnoringModifiers?.uppercased() ?? "Key")
@@ -580,7 +595,7 @@ struct SettingsView: View {
                         Text(button.name).font(.headline)
                         Spacer()
                         if model.recording == i {
-                            Text("Press shortcut…").foregroundStyle(.tint).background(KeyRecorder {key, flags, label in model.edit {$0.buttons[i] = ButtonAction(keyCode: key, modifiers: flags, label: label)};model.recording = nil}.frame(width: 1, height: 1))
+                            Text("Press shortcut or modifier…").foregroundStyle(.tint).background(KeyRecorder {key, flags, label in model.edit {$0.buttons[i] = ButtonAction(keyCode: key, modifiers: flags, label: label)};model.recording = nil}.frame(width: 1, height: 1))
                             Button("Cancel") {model.recording = nil}
                         } else {Button(model.profile.buttons[i].keyCode == nil ? "Record shortcut" : (model.profile.buttons[i].label ?? "Replace shortcut")) {model.recording = i}}
                         Button {model.edit {$0.buttons[i] = ButtonAction()}} label: {Image(systemName: "xmark.circle")}.buttonStyle(.borderless).accessibilityLabel("Clear assignment for \(button.name)").help("Clear assignment")

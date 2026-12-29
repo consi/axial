@@ -30,7 +30,7 @@ Uninstall the 3Dconnexion driver first, and quit Axial and CAD applications befo
 installing or upgrading. The installer places the app in `/Applications` and its
 compatibility frameworks in `/Library/Frameworks`; administrator access is required.
 Both framework architectures are included for native and Rosetta CAD applications.
-Grant Axial Accessibility permission to use keyboard shortcuts.
+Grant Axial Accessibility permission to use keyboard shortcuts and modifier buttons.
 
 Release binaries are ad-hoc signed; the installer is not Developer ID signed or
 notarized. macOS may require approval in **System Settings → Privacy & Security**
@@ -122,7 +122,13 @@ Axial closes the web listener.
    app hidden and launches its service.
 4. Allow **Axial** in macOS Accessibility settings to use keyboard shortcuts.
    The settings app provides an **Accessibility…** button. Changed ad-hoc builds
-   may require renewed permission.
+   may require renewed permission. In **Buttons**, record a shortcut for a
+   controller button, or press and release a modifier key on its own (Shift,
+   Control, Option or Command, left or right) to hold that modifier while the
+   button is held. Clicks, drags, scrolling and hover previews in the foreground
+   application then see the modifier as if the key were pressed on the keyboard.
+   Held modifiers are released when the application changes or the controller
+   is disconnected.
 5. Reopen your CAD application. In Fusion select the **Latest** SpaceMouse driver.
 
 To uninstall, disable **Start at login**, quit Axial, then run

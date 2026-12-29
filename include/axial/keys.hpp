@@ -44,4 +44,17 @@ public:
         if(!buttons)state->id=0;
     }
 };
+// Buttons assigned a modifier key hold it like the physical key. Presses and
+// releases arrive from KeyState, so overlapping buttons and devices count once;
+// flags() is the union to carry on flagsChanged and modified input events.
+class ModifierState {
+    struct Key {int code;uint64_t mask;};
+    // NX_*MASK plus the NX_DEVICE* bit that identifies the left or right key.
+    static constexpr std::array<Key,8> keys{{{56,0x20002},{60,0x20004},{59,0x40001},{62,0x42000},{58,0x80020},{61,0x80040},{55,0x100008},{54,0x100010}}};
+    std::array<bool,8> held{};
+public:
+    static uint64_t mask(int code){for(const auto& k:keys)if(k.code==code)return k.mask;return 0;}
+    void update(int code,bool down){for(size_t i=0;i<keys.size();++i)if(keys[i].code==code)held[i]=down;}
+    uint64_t flags() const {uint64_t result=0;for(size_t i=0;i<keys.size();++i)if(held[i])result|=keys[i].mask;return result;}
+};
 }

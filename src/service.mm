@@ -106,6 +106,9 @@ std::array<KeyWork,128> keyWork;
 std::atomic<size_t> keyRead{0},keyWrite{0};
 std::atomic<bool> keyOverflow{false};
 KeyState heldKeys;
+ModifierState heldModifiers;
+std::atomic<uint64_t> mouseFlags{0};
+CFMachPortRef mouseTap=nullptr;
 NSDictionary* document;
 NSMutableDictionary* commandCatalog;
 NSString* settingsPath;
@@ -153,9 +156,44 @@ void calibrate(HID& h) {
     dispatch_async(outputQueue,^{(*step)(0);});
 }
 
+// Held modifier buttons reach pointer input as they would from a keyboard, so
+// modifier+click, modifier+drag and hover previews see the flags.
+CGEventRef modifyMouse(CGEventTapProxy,CGEventType type,CGEventRef event,void*){
+    uint64_t flags=mouseFlags.load(std::memory_order_relaxed);
+    if(type==kCGEventTapDisabledByTimeout||type==kCGEventTapDisabledByUserInput){if(flags)CGEventTapEnable(mouseTap,true);return event;}
+    if(flags)CGEventSetFlags(event,CGEventFlags(CGEventGetFlags(event)|flags));
+    return event;
+}
+// Main queue: the tap's source belongs to the main run loop. The tap is created
+// on the first modifier press, once Accessibility trust allows it, and enabled
+// only while a modifier is held so ordinary pointer input is untouched.
+void updateMouseTap(){
+    bool active=mouseFlags.load()!=0;
+    if(!mouseTap&&active){
+        CGEventMask mask=CGEventMaskBit(kCGEventMouseMoved)|CGEventMaskBit(kCGEventScrollWheel)
+            |CGEventMaskBit(kCGEventLeftMouseDown)|CGEventMaskBit(kCGEventLeftMouseUp)|CGEventMaskBit(kCGEventLeftMouseDragged)
+            |CGEventMaskBit(kCGEventRightMouseDown)|CGEventMaskBit(kCGEventRightMouseUp)|CGEventMaskBit(kCGEventRightMouseDragged)
+            |CGEventMaskBit(kCGEventOtherMouseDown)|CGEventMaskBit(kCGEventOtherMouseUp)|CGEventMaskBit(kCGEventOtherMouseDragged);
+        mouseTap=CGEventTapCreate(kCGSessionEventTap,kCGHeadInsertEventTap,kCGEventTapOptionDefault,mask,modifyMouse,nullptr);
+        if(!mouseTap){fprintf(stderr,"Cannot tap pointer events for modifier buttons. Check Accessibility permission.\n");return;}
+        CFRunLoopSourceRef source=CFMachPortCreateRunLoopSource(kCFAllocatorDefault,mouseTap,0);
+        CFRunLoopAddSource(CFRunLoopGetMain(),source,kCFRunLoopCommonModes);CFRelease(source);
+    }
+    if(mouseTap)CGEventTapEnable(mouseTap,active);
+}
 void postKey(int key,bool down,uint64_t modifiers){
+    // A modifier key is a flagsChanged event carrying every held modifier; other
+    // keys add the held modifiers to their own flags, as with a physical keyboard.
+    bool modifier=ModifierState::mask(key)!=0;
+    if(modifier)heldModifiers.update(key,down);
+    uint64_t held=heldModifiers.flags();
     CGEventRef e=CGEventCreateKeyboardEvent(nullptr,CGKeyCode(key),down);
-    if(e){CGEventSetFlags(e,CGEventFlags(modifiers));CGEventPost(kCGHIDEventTap,e);CFRelease(e);}
+    if(e){
+        if(modifier)CGEventSetType(e,kCGEventFlagsChanged);
+        CGEventSetFlags(e,CGEventFlags(modifier?held:modifiers|held));
+        CGEventPost(kCGHIDEventTap,e);CFRelease(e);
+    }
+    if(modifier&&(mouseFlags.exchange(held)!=0)!=(held!=0))dispatch_async(dispatch_get_main_queue(),^{updateMouseTap();});
 }
 // 2D outputs: wheel scroll, pan, zoom and keys for apps that do not use a
 // compatibility framework. route() feeds each motion report's Outputs2D here.
