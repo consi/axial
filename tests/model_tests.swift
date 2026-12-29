@@ -87,6 +87,36 @@ actor ResponsiveControl: ServiceRequesting {
         selection.recording = 0;selection.acceptStatus(Data());precondition(selection.recording == nil)
         selection.shutdown()
         print("PASS: model-specific names/counts, sparse profile slots, named CSV edges and device-change recording cancellation")
+        // Profile tools: copy an application's profiles, find shadowed profiles, export and import.
+        var tools = Configuration()
+        var beta = Profile();beta.gain[0] = 2
+        var betaDevice = Profile();betaDevice.gain[0] = 3
+        var other = Profile();other.gain[0] = 4
+        tools.profiles["com.electron.plasticity-beta"] = beta
+        tools.profiles["com.electron.plasticity-beta@256f:c633"] = betaDevice
+        tools.profiles["com.electron.plasticity"] = other
+        tools.profiles["com.electron.plasticity@046d:c627"] = other
+        precondition(tools.applicationProfiles("com.electron.plasticity-beta") == ["com.electron.plasticity-beta", "com.electron.plasticity-beta@256f:c633"])
+        precondition(tools.orderedProfileKeys() == ["*", "com.electron.plasticity", "com.electron.plasticity@046d:c627", "com.electron.plasticity-beta", "com.electron.plasticity-beta@256f:c633"])
+        tools.copyApplication("com.electron.plasticity-beta", to: "com.electron.plasticity")
+        precondition(tools.profiles["com.electron.plasticity"] == beta && tools.profiles["com.electron.plasticity@256f:c633"] == betaDevice)
+        precondition(tools.profiles["com.electron.plasticity@046d:c627"] == nil) // the target's old device profiles are replaced
+        precondition(tools.profiles["com.electron.plasticity-beta"] == beta) // the source is untouched
+        tools.copyApplication("*", to: "org.freecad.FreeCAD") // copying all applications works too
+        precondition(tools.profiles["org.freecad.FreeCAD"] == Profile())
+        precondition(tools.shadowingProfile(of: "com.electron.plasticity-beta", device: "256f:c633") == "com.electron.plasticity-beta@256f:c633")
+        precondition(tools.shadowingProfile(of: "com.electron.plasticity-beta", device: "046d:c627") == nil)
+        precondition(tools.shadowingProfile(of: "com.electron.plasticity-beta@256f:c633", device: "256f:c633") == nil)
+        precondition(tools.shadowingProfile(of: "com.electron.plasticity-beta", device: nil) == nil)
+        let exported = tools.exportApplication("com.electron.plasticity-beta")
+        precondition(exported.profile == beta && exported.devices == ["256f:c633": betaDevice])
+        let file = try JSONEncoder().encode(exported)
+        var imported = Configuration()
+        imported.profiles["com.example.cad@256f:c633"] = other
+        imported.importApplication(try JSONDecoder().decode(ProfileExport.self, from: file), as: "com.example.cad")
+        precondition(imported.profiles["com.example.cad"] == beta && imported.profiles["com.example.cad@256f:c633"] == betaDevice)
+        precondition((try? JSONDecoder().decode(ProfileExport.self, from: Data("{\"version\":2,\"profile\":{}}".utf8))) == nil) // unknown versions are rejected
+        print("PASS: profile copy, shadowing, export and import")
         // An old config read must not overwrite an edit made while it was pending.
         let control = MockControl()
         let model = Model(live: false, client: control)

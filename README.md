@@ -119,7 +119,11 @@ Axial closes the web listener.
 
 3. Use the menu-bar icon → **Open Settings…**. Closing settings keeps Axial and
    its service running; **Quit Axial** stops both. **Start at login** starts the
-   app hidden and launches its service.
+   app hidden and launches its service. Each application can have its own
+   profile, and a profile can be narrowed to one controller model with
+   **Customize for this device**; the most specific profile applies whole.
+   **Profile actions** copies an application's profiles, including its device
+   profiles, to another application, or exports and imports them as a file.
 4. Allow **Axial** in macOS Accessibility settings to use keyboard shortcuts.
    The settings app provides an **Accessibility…** button. Changed ad-hoc builds
    may require renewed permission.
